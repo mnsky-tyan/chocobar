@@ -1195,26 +1195,23 @@ static int agyFetchSummary(const wchar_t *const *hosts, const wchar_t *hdrs, con
                                     char *rt  = subsJstrRaw(resp, t, bk, "resetTime");
                                     double rf = subsJdouble(resp, t, bk, "remainingFraction", -1);
                                     if (rf > 1.0) rf = 1.0;
-                                    const wchar_t *fam = L"Antigravity";
-                                    if (bid) {
-                                        if (strncmp(bid, "gemini", 6) == 0) fam = L"Gemini";
-                                        else if (strncmp(bid, "3p", 2) == 0 || strncmp(bid, "claude", 6) == 0 || strncmp(bid, "gpt", 3) == 0) fam = L"Claude/GPT";
+                                    if (bid && strncmp(bid, "gemini", 6) == 0) {
+                                        const wchar_t *per = L"";
+                                        if (win) {
+                                            if (strcmp(win, "weekly") == 0) per = L"week";
+                                            else if (strcmp(win, "5h") == 0) per = L"5h";
+                                        }
+                                        memset(&outWins[nw], 0, sizeof(SubsWin));
+                                        if (*per) swprintf(outWins[nw].label, 24, L"Gemini %ls", per);
+                                        else lstrcpynW(outWins[nw].label, L"Gemini", 24);
+                                        outWins[nw].rem = rf < 0 ? -1 : (int)(rf * 100.0 + 0.5);
+                                        if (outWins[nw].rem > 100) outWins[nw].rem = 100;
+                                        outWins[nw].pct = outWins[nw].rem < 0 ? -1 : 100 - outWins[nw].rem;
+                                        outWins[nw].used = -1;
+                                        outWins[nw].total = -1;
+                                        outWins[nw].resetAt = rt ? subsIsoToMs(rt, (int)strlen(rt)) : 0;
+                                        nw++;
                                     }
-                                    const wchar_t *per = L"";
-                                    if (win) {
-                                        if (strcmp(win, "weekly") == 0) per = L"week";
-                                        else if (strcmp(win, "5h") == 0) per = L"5h";
-                                    }
-                                    memset(&outWins[nw], 0, sizeof(SubsWin));
-                                    if (*per) swprintf(outWins[nw].label, 24, L"%ls %ls", fam, per);
-                                    else lstrcpynW(outWins[nw].label, fam, 24);
-                                    outWins[nw].rem = rf < 0 ? -1 : (int)(rf * 100.0 + 0.5);
-                                    if (outWins[nw].rem > 100) outWins[nw].rem = 100;
-                                    outWins[nw].pct = outWins[nw].rem < 0 ? -1 : 100 - outWins[nw].rem;
-                                    outWins[nw].used = -1;
-                                    outWins[nw].total = -1;
-                                    outWins[nw].resetAt = rt ? subsIsoToMs(rt, (int)strlen(rt)) : 0;
-                                    nw++;
                                     HeapFree(GetProcessHeap(), 0, bid);
                                     HeapFree(GetProcessHeap(), 0, win);
                                     HeapFree(GetProcessHeap(), 0, rt);

@@ -73,7 +73,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the macOS bar
         run: bash macos/build.sh
@@ -154,7 +154,7 @@ jobs:
           echo "smoke ok: up 3s, terminated on request"
 
       - name: Upload the bar bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Chocobar-mac
           path: macos/build/Chocobar-mac.zip
@@ -169,7 +169,7 @@ jobs:
     # breaks cannot report the breakage this file exists to report.
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the probe
         run: |
@@ -206,7 +206,7 @@ jobs:
 
       - name: Upload the raw log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-probe-log
           path: macos-probe.log
