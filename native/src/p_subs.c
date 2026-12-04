@@ -1153,18 +1153,110 @@ static int agyFetchModels(const wchar_t *const *hosts, const wchar_t *hdrs, cons
     return auth401 ? -1 : (attempted ? 1 : 0);
 }
 
+// Parse /v1internal:retrieveUserQuotaSummary into up to MAX_GEN_WIN windows
+// (Gemini 5h/week, Claude/GPT 5h/week). Returns 1 if any window was parsed,
+// 0 if none (caller falls back to fetchAvailableModels), -1 on 401.
+static int agyFetchSummary(const wchar_t *const *hosts, const wchar_t *hdrs, const wchar_t *project,
+                           int timeoutMs, int debug, SubsWin *outWins, int *outN) {
+    *outN = 0;
+    char mbody[256];
+    int ml = snprintf(mbody, sizeof(mbody), "{\"project\":\"%ls\"}", project);
+    if (ml <= 0 || ml >= (int)sizeof(mbody)) return 0;
+    int auth401 = 0;
+    for (int h = 0; h < 2; h++) {
+        int st = 0, bl = 0;
+        char *resp = subsHttpPost("summary", AGY_UA, hosts[h], 0, L"/v1internal:retrieveUserQuotaSummary",
+                                  hdrs, mbody, ml, 0, timeoutMs, &st, &bl);
+        if (debug) {
+            char lb[160];
+            sprintf(lb, "[wizbar] subs agy summary host=%d st=%d bl=%d", h, st, bl);
+            writeLogA(lb);
+        }
+        if (!resp) continue;
+        if (st == 401) { auth401 = 1; HeapFree(GetProcessHeap(), 0, resp); continue; }
+        if (st != 200) { HeapFree(GetProcessHeap(), 0, resp); continue; }
+        jsmntok_t *t = NULL;
+        int n = subsParseBig(resp, bl, &t);
+        int nw = 0;
+        if (n > 0 && t[0].type == JSMN_OBJECT) {
+            int groups = jobjGet(resp, t, 0, "groups");
+            if (groups >= 0 && t[groups].type == JSMN_ARRAY) {
+                int gk = groups + 1;
+                for (int gi = 0; gi < t[groups].size && nw < MAX_GEN_WIN; gi++) {
+                    if (t[gk].type == JSMN_OBJECT) {
+                        int buckets = jobjGet(resp, t, gk, "buckets");
+                        if (buckets >= 0 && t[buckets].type == JSMN_ARRAY) {
+                            int grpStart = nw;
+                            int bk = buckets + 1;
+                            for (int bi = 0; bi < t[buckets].size && nw < MAX_GEN_WIN; bi++) {
+                                if (t[bk].type == JSMN_OBJECT) {
+                                    char *bid = subsJstrRaw(resp, t, bk, "bucketId");
+                                    char *win = subsJstrRaw(resp, t, bk, "window");
+                                    char *rt  = subsJstrRaw(resp, t, bk, "resetTime");
+                                    double rf = subsJdouble(resp, t, bk, "remainingFraction", -1);
+                                    if (rf > 1.0) rf = 1.0;
+                                    const wchar_t *fam = L"Antigravity";
+                                    if (bid) {
+                                        if (strncmp(bid, "gemini", 6) == 0) fam = L"Gemini";
+                                        else if (strncmp(bid, "3p", 2) == 0 || strncmp(bid, "claude", 6) == 0 || strncmp(bid, "gpt", 3) == 0) fam = L"Claude/GPT";
+                                    }
+                                    const wchar_t *per = L"";
+                                    if (win) {
+                                        if (strcmp(win, "weekly") == 0) per = L"week";
+                                        else if (strcmp(win, "5h") == 0) per = L"5h";
+                                    }
+                                    memset(&outWins[nw], 0, sizeof(SubsWin));
+                                    if (*per) swprintf(outWins[nw].label, 24, L"%ls %ls", fam, per);
+                                    else lstrcpynW(outWins[nw].label, fam, 24);
+                                    outWins[nw].rem = rf < 0 ? -1 : (int)(rf * 100.0 + 0.5);
+                                    if (outWins[nw].rem > 100) outWins[nw].rem = 100;
+                                    outWins[nw].pct = outWins[nw].rem < 0 ? -1 : 100 - outWins[nw].rem;
+                                    outWins[nw].used = -1;
+                                    outWins[nw].total = -1;
+                                    outWins[nw].resetAt = rt ? subsIsoToMs(rt, (int)strlen(rt)) : 0;
+                                    nw++;
+                                    HeapFree(GetProcessHeap(), 0, bid);
+                                    HeapFree(GetProcessHeap(), 0, win);
+                                    HeapFree(GetProcessHeap(), 0, rt);
+                                }
+                                bk += jtokSpan(t, bk);
+                            }
+                            // Order 5h before week within each group to match ChatGPT/ZCode.
+                            if (nw - grpStart == 2 && wcsstr(outWins[grpStart].label, L"week") && wcsstr(outWins[grpStart + 1].label, L"5h")) {
+                                SubsWin tmp = outWins[grpStart];
+                                outWins[grpStart] = outWins[grpStart + 1];
+                                outWins[grpStart + 1] = tmp;
+                            }
+                        }
+                    }
+                    gk += jtokSpan(t, gk);
+                }
+            }
+        }
+        HeapFree(GetProcessHeap(), 0, t);
+        HeapFree(GetProcessHeap(), 0, resp);
+        if (nw > 0) { *outN = nw; return 1; }
+    }
+    return auth401 ? -1 : 0;
+}
+
 // the same fetch driven from a thread, so it can overlap loadCodeAssist
 typedef struct {
     const wchar_t *const *hosts; const wchar_t *hdrs;
     wchar_t project[128];   // a COPY: the caller rewrites its own buffer
     int timeoutMs, debug;
+    SubsWin sumWins[MAX_GEN_WIN]; int sumN;
     double famRf[2]; long long famReset[2]; int famHave[2]; int famSrc[2];
     int result;
 } AgyQuotaJob;
 static DWORD WINAPI agyQuotaThread(LPVOID lp) {
     AgyQuotaJob *j = (AgyQuotaJob *)lp;
-    j->result = agyFetchModels(j->hosts, j->hdrs, j->project, j->timeoutMs, j->debug,
-                               j->famRf, j->famReset, j->famHave, j->famSrc);
+    j->result = agyFetchSummary(j->hosts, j->hdrs, j->project, j->timeoutMs, j->debug,
+                                j->sumWins, &j->sumN);
+    if (j->result == 0) {
+        j->result = agyFetchModels(j->hosts, j->hdrs, j->project, j->timeoutMs, j->debug,
+                                   j->famRf, j->famReset, j->famHave, j->famSrc);
+    }
     return 0;
 }
 
@@ -1272,6 +1364,8 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
     }
     if (cfg->debug) { char lb[80]; sprintf(lb, "[wizbar] subs agy: loadCodeAssist phase %llu ms", GetTickCount64() - tAgy); writeLogA(lb); }
     static const wchar_t *famNames[2] = { L"Gemini", L"Claude/GPT" };
+    SubsWin sumWins[MAX_GEN_WIN];
+    int sumN = 0;
     double famRf[2] = { -1, -1 };
     long long famReset[2] = { 0, 0 };
     int famHave[2] = { 0, 0 };
@@ -1291,6 +1385,8 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
         }
         if (lstrcmpW(usedProject, auth.projectId) == 0) {
             // loadCodeAssist confirmed the id we already fetched with
+            sumN = qj.sumN;
+            if (sumN > 0) memcpy(sumWins, qj.sumWins, (size_t)sumN * sizeof(SubsWin));
             famRf[0] = qj.famRf[0]; famRf[1] = qj.famRf[1];
             famReset[0] = qj.famReset[0]; famReset[1] = qj.famReset[1];
             famHave[0] = qj.famHave[0]; famHave[1] = qj.famHave[1];
@@ -1303,21 +1399,16 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
         subsSetState(idx, 0, 0);
         return 0;
     }
-    // THE quota source, matching the harness's /quota exactly (pi-quota ->
-    // quota-axi -> pi-quota-inject.mjs): /v1internal:fetchAvailableModels on
-    // BOTH endpoints, production authoritative per family (the daily/sandbox
-    // endpoint only fills a family production does not report, so the 5h pool
-    // survives - the one deliberate difference from pi-quota-inject's
-    // Object.assign), then per family the model key whose entry carries a
-    // quotaInfo. retrieveUserQuotaSummary is what reported gemini as a
-    // constant rf=1 untracked pool (the "100% while /quota is correct" bug);
-    // the two endpoints carry DIFFERENT quota figures and the sandbox is what
-    // actually serves Gemini. A quotaInfo may carry only a resetTime and no
-    // remainingFraction (the Claude/GPT pool between resets): the row stays on
-    // the board, its fraction renders as an em dash.
+    // Prefer /v1internal:retrieveUserQuotaSummary (returns both 5h and weekly
+    // buckets for Gemini and Claude/GPT), falling back to fetchAvailableModels
+    // if summary yields no buckets.
     if (needModels) {
-        int r = agyFetchModels(hosts, hdrs, auth.projectId, cfg->subsTimeoutMs, cfg->debug,
+        int r = agyFetchSummary(hosts, hdrs, auth.projectId, cfg->subsTimeoutMs, cfg->debug,
+                                sumWins, &sumN);
+        if (r == 0) {
+            r = agyFetchModels(hosts, hdrs, auth.projectId, cfg->subsTimeoutMs, cfg->debug,
                                famRf, famReset, famHave, famSrc);
+        }
         if (r < 0) {
             writeLogA("[wizbar] subs agy: models 401 (re-login)");
             subsSetState(idx, 0, 0);
@@ -1330,25 +1421,33 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
                 GetTickCount64() - tAgy, !needModels);
         writeLogA(lb);
     }
-    SubsWin wins[2];
+    SubsWin wins[MAX_GEN_WIN];
     int nw = 0, loRem = -1;
-    for (int f = 0; f < 2; f++) {
-        if (!famHave[f]) continue;
-        memset(&wins[nw], 0, sizeof(SubsWin));
-        lstrcpynW(wins[nw].label, famNames[f], 24);
-        // the label names the pool the row holds - a property of the endpoint
-        // that reported it (production = the 5h window, the daily endpoint =
-        // the ~24h one), never inferred from how far away the reset is
-        const wchar_t *per = famSrc[f] == 0 ? L"5h" : L"day";
-        int ln = lstrlenW(wins[nw].label);
-        if (ln < 23) { wins[nw].label[ln++] = L' '; lstrcpynW(wins[nw].label + ln, per, 24 - ln); }
-        wins[nw].rem = famRf[f] < 0 ? -1 : (int)(famRf[f] * 100.0 + 0.5);
-        wins[nw].pct = wins[nw].rem < 0 ? -1 : 100 - wins[nw].rem;
-        wins[nw].used = -1;
-        wins[nw].total = -1;
-        wins[nw].resetAt = famReset[f];
-        if (wins[nw].rem >= 0 && (loRem < 0 || wins[nw].rem < loRem)) loRem = wins[nw].rem;
-        nw++;
+    if (sumN > 0) {
+        nw = sumN > MAX_GEN_WIN ? MAX_GEN_WIN : sumN;
+        memcpy(wins, sumWins, (size_t)nw * sizeof(SubsWin));
+        for (int k = 0; k < nw; k++) {
+            if (wins[k].rem >= 0 && (loRem < 0 || wins[k].rem < loRem)) loRem = wins[k].rem;
+        }
+    } else {
+        for (int f = 0; f < 2; f++) {
+            if (!famHave[f]) continue;
+            memset(&wins[nw], 0, sizeof(SubsWin));
+            lstrcpynW(wins[nw].label, famNames[f], 24);
+            // the label names the pool the row holds - a property of the endpoint
+            // that reported it (production = the 5h window, the daily endpoint =
+            // the ~24h one), never inferred from how far away the reset is
+            const wchar_t *per = famSrc[f] == 0 ? L"5h" : L"day";
+            int ln = lstrlenW(wins[nw].label);
+            if (ln < 23) { wins[nw].label[ln++] = L' '; lstrcpynW(wins[nw].label + ln, per, 24 - ln); }
+            wins[nw].rem = famRf[f] < 0 ? -1 : (int)(famRf[f] * 100.0 + 0.5);
+            wins[nw].pct = wins[nw].rem < 0 ? -1 : 100 - wins[nw].rem;
+            wins[nw].used = -1;
+            wins[nw].total = -1;
+            wins[nw].resetAt = famReset[f];
+            if (wins[nw].rem >= 0 && (loRem < 0 || wins[nw].rem < loRem)) loRem = wins[nw].rem;
+            nw++;
+        }
     }
     if (nw > 0) {
         subsSetWins(idx, wins, nw);
@@ -1359,9 +1458,13 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
         subsSetPlan(idx, plan);
         if (cfg->debug) {
             char lb[128];
-            sprintf(lb, "[wizbar] subs agy: gemini=%d%% claude=%d%% (-1 = not reported)",
-                    famRf[0] < 0 ? -1 : (int)(famRf[0] * 100.0 + 0.5),
-                    famRf[1] < 0 ? -1 : (int)(famRf[1] * 100.0 + 0.5));
+            if (sumN > 0) {
+                sprintf(lb, "[wizbar] subs agy: summary wins=%d loRem=%d%%", nw, loRem);
+            } else {
+                sprintf(lb, "[wizbar] subs agy: gemini=%d%% claude=%d%% (-1 = not reported)",
+                        famHave[0] && famRf[0] >= 0 ? (int)(famRf[0] * 100.0 + 0.5) : -1,
+                        famHave[1] && famRf[1] >= 0 ? (int)(famRf[1] * 100.0 + 0.5) : -1);
+            }
             writeLogA(lb);
         }
         // loRem -1 = both fractions unreported: rows still shown, chip em dash
