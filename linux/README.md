@@ -63,13 +63,15 @@ privilege, and the capability cannot be used to read other processes' memory: it
 only allows opening PMU counters. AMD GPUs need none of this - they publish
 `gpu_busy_percent` as a plain sysfs file the bar reads unprivileged.
 
-### "As long as the terminal" (`bar.align`)
+### "As long as the terminal" (`bar.align`, `bar.follow`, `terminal.*`)
 
 | `bar.align` | meaning |
 |---|---|
 | `0` (default) | centre of the screen, content-sized |
-| `1` | match the **active terminal's** width and x, and ride just above its top edge |
+| `1` | match the **active terminal's** (or `terminal.className` / `terminal.title` target's) width and x, and ride just above its top edge |
 | `2` | span the whole screen width |
+
+Set `bar.follow: false` to disable window following and place the bar at a fixed `bar.x`, `bar.y`, `bar.width`, `bar.height` (omitted `x`/`y`/`width` default to centered, `bar.gap`, and content width). Set `terminal.className` (comma-separated) and/or `terminal.title` to choose which window KWin tracks when following is on.
 
 `align: 1` needs a helper, because a Wayland compositor does not let a client
 read another window's geometry. Install it once:

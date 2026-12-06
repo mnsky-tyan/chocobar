@@ -2976,6 +2976,145 @@ ls "$WORK/home/.config" | grep -q '\.chocobar-.*\.tmp'; RC=$?
 [ "$RC" -ne 0 ]
 check "no temporary file is left next to kwinrc" $?
 
+# ---------------------------------------------------------------------------
+# 17. BAR.FOLLOW, STATIC RECT, TERMINAL FILTER, AND DASHBOARD SWITCHING.
+#
+#     - With bar.follow: false, the bar ignores geometry reports and places
+#       itself at bar.x / bar.y / bar.width / bar.height.
+#     - Clicking the other dashboard chip while one dashboard is open closes
+#       the open board and opens the clicked one immediately (both ways).
+#     - With bar.follow: true and terminal.className / terminal.title set,
+#       GetFilter returns the configured filter and non-matching reports are
+#       ignored while matching reports move the bar.
+kill "$BAR_PID" 2>/dev/null
+wait "$BAR_PID" 2>/dev/null
+BAR_PID=""
+sleep 0.3
+S17=$(bar_scale)
+cat > "$WORK/home/.wizbar/config.json" <<JSON
+{
+  "bar": { "height": 34, "width": 700, "x": 120, "y": 60, "follow": false,
+           "align": 1, "gap": 12, "fontSize": 10, "fontFamily": "sans",
+           "backgroundTint": "#E8D8C3", "backgroundAlpha": 120,
+           "backdrop": "acrylic", "radius": 8 },
+  "tokens": { "enabled": true, "sources": [] },
+  "subs": { "enabled": true, "providers": [] },
+  "modules": { "pet": { "enabled": false } }
+}
+JSON
+HOME="$WORK/home" PATH="$WORK/fakebin:$PATH" \
+    "$BIN" >"$WORK/bar-s17.log" 2>&1 &
+BAR_PID=$!
+S17WIN=""
+for _ in $(seq 1 100); do
+    S17WIN=$(xdotool search --class chocobar 2>/dev/null | head -1)
+    [ -n "$S17WIN" ] && break
+    sleep 0.1
+done
+if [ -n "${S17WIN:-}" ]; then
+    for _ in $(seq 1 30); do
+        dbus-send --session --dest=org.freedesktop.DBus --type=method_call --print-reply \
+            /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.chocobar.Geom 2>/dev/null |
+            grep -q "boolean true" && break
+        sleep 0.1
+    done
+    report_fast kitty 900 200 300 1600
+    sleep 1.2
+    read -r S17X S17Y S17W S17H <<EOF
+$(xwininfo -id "$S17WIN" | awk '/Absolute upper-left X:/{x=$4} /Absolute upper-left Y:/{y=$4} /Width:/{w=$2} /Height:/{h=$2} END{print x, y, w, h}')
+EOF
+    WANT_X17=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 120*s}')
+    WANT_Y17=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 60*s}')
+    WANT_W17=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 700*s}')
+    WANT_H17=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 34*s}')
+    [ "${S17X:-0}" -ge $((WANT_X17 - 2)) ] && [ "${S17X:-0}" -le $((WANT_X17 + 2)) ] &&
+    [ "${S17Y:-0}" -ge $((WANT_Y17 - 2)) ] && [ "${S17Y:-0}" -le $((WANT_Y17 + 2)) ] &&
+    [ "${S17W:-0}" -ge $((WANT_W17 - 2)) ] && [ "${S17W:-0}" -le $((WANT_W17 + 2)) ] &&
+    [ "${S17H:-0}" -ge $((WANT_H17 - 2)) ] && [ "${S17H:-0}" -le $((WANT_H17 + 2)) ]
+    check "bar.follow:false places the bar at static x/y/width/height despite geometry reports (${S17X},${S17Y} ${S17W}x${S17H} want ~${WANT_X17},${WANT_Y17} ${WANT_W17}x${WANT_H17})" $?
+
+    # Dashboard switching: click token chip -> click subs chip -> verify only
+    # Subscriptions is open -> click token chip -> verify only Token usage is open.
+    TOK_XO=""
+    for xo in 18 28 38 48 58 68; do
+        "$XCLICK" $((S17X + xo)) $((S17Y + S17H / 2)) 1 full
+        sleep 0.6
+        if xwininfo -root -children 2>/dev/null | grep -q "Token usage"; then
+            TOK_XO="$xo"
+            break
+        fi
+    done
+    [ -n "$TOK_XO" ]
+    check "clicking the token chip opens Token usage (xo=${TOK_XO:-none})" $?
+    SWITCH_SUBS=0
+    if [ -n "$TOK_XO" ]; then
+        for xo in $(seq $((TOK_XO + 25)) 10 $((TOK_XO + 115))); do
+            "$XCLICK" $((S17X + xo)) $((S17Y + S17H / 2)) 1 full
+            sleep 0.6
+            if xwininfo -root -children 2>/dev/null | grep -q "Subscriptions"; then
+                ! xwininfo -root -children 2>/dev/null | grep -q "Token usage" && SWITCH_SUBS=1
+                break
+            fi
+        done
+    fi
+    [ "$SWITCH_SUBS" -eq 1 ]
+    check "clicking the subs chip while Token usage is open switches directly to Subscriptions" $?
+    SWITCH_TOK=0
+    if [ "$SWITCH_SUBS" -eq 1 ]; then
+        "$XCLICK" $((S17X + TOK_XO)) $((S17Y + S17H / 2)) 1 full
+        sleep 0.6
+        if xwininfo -root -children 2>/dev/null | grep -q "Token usage" &&
+           ! xwininfo -root -children 2>/dev/null | grep -q "Subscriptions"; then
+            SWITCH_TOK=1
+        fi
+    fi
+    [ "$SWITCH_TOK" -eq 1 ]
+    check "clicking the token chip while Subscriptions is open switches directly to Token usage" $?
+
+    # terminal.className / terminal.title filtering
+    cat > "$WORK/home/.wizbar/config.json" <<JSON
+{
+  "bar": { "height": 30, "follow": true, "align": 1, "gap": 12,
+           "fontSize": 10, "fontFamily": "sans",
+           "backgroundTint": "#E8D8C3", "backgroundAlpha": 120,
+           "backdrop": "acrylic", "radius": 8 },
+  "terminal": { "className": "antigravity", "title": "chocobar" },
+  "tokens": { "enabled": false },
+  "subs": { "enabled": false },
+  "modules": { "pet": { "enabled": false } }
+}
+JSON
+    sleep 2.6
+    GF_OUT=$(dbus-send --session --dest=org.chocobar.Geom --type=method_call --print-reply \
+        /ChocobarGeom org.chocobar.Geom.GetFilter 2>/dev/null || true)
+    echo "$GF_OUT" | grep -q 'string "antigravity"' && echo "$GF_OUT" | grep -q 'string "chocobar"'
+    check "GetFilter returns configured terminal.className and terminal.title" $?
+
+    dbus-send --session --dest=org.chocobar.Geom --type=method_call --print-reply \
+        /ChocobarGeom org.chocobar.Geom.Report string:kitty int32:900 int32:200 int32:300 int32:1600 string:kitty >/dev/null 2>&1
+    sleep 1.2
+    NM_Y=$(xwininfo -id "$S17WIN" | awk '/Absolute upper-left Y:/{print $4}')
+    WANT_TOP17=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 12*s}')
+    [ "${NM_Y:-0}" -ge $((WANT_TOP17 - 2)) ] && [ "${NM_Y:-0}" -le $((WANT_TOP17 + 2)) ]
+    check "a report for a non-matching class is ignored (y=$NM_Y want~$WANT_TOP17)" $?
+
+    dbus-send --session --dest=org.chocobar.Geom --type=method_call --print-reply \
+        /ChocobarGeom org.chocobar.Geom.Report string:antigravity int32:950 int32:150 int32:400 int32:1600 string:"chocobar - Antigravity" >/dev/null 2>&1
+    sleep 1.2
+    read -r M_X M_Y M_W <<EOF
+$(xwininfo -id "$S17WIN" | awk '/Absolute upper-left X:/{x=$4} /Absolute upper-left Y:/{y=$4} /Width:/{w=$2} END{print x, y, w}')
+EOF
+    WANT_MX=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 150*s}')
+    WANT_MY=$(awk -v s="$S17" 'BEGIN{printf "%.0f", (400-30-12)*s}')
+    WANT_MW=$(awk -v s="$S17" 'BEGIN{printf "%.0f", 950*s}')
+    [ "${M_X:-0}" -ge $((WANT_MX - 2)) ] && [ "${M_X:-0}" -le $((WANT_MX + 2)) ] &&
+    [ "${M_Y:-0}" -ge $((WANT_MY - 2)) ] && [ "${M_Y:-0}" -le $((WANT_MY + 2)) ] &&
+    [ "${M_W:-0}" -ge $((WANT_MW - 2)) ] && [ "${M_W:-0}" -le $((WANT_MW + 2)) ]
+    check "a matching terminal.className + terminal.title report moves the bar (${M_X},${M_Y} w=${M_W} want ~${WANT_MX},${WANT_MY} w~${WANT_MW})" $?
+else
+    check "bar.follow:false static rect bar opened" 1
+fi
+
 echo
 echo "--- behaviour: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

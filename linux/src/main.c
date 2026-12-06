@@ -130,6 +130,14 @@ extern int cbCfgTempWarnAt(void);
 // the subscription gauge: fetched by the shared p_subs.c providers
 // (see chocobar_core.h's cbSubs* seam)
 extern int cbCfgSubsRotateSec(void);
+extern int cbCfgFollow(void);
+extern int cbCfgHasX(void);
+extern int cbCfgX(void);
+extern int cbCfgHasY(void);
+extern int cbCfgY(void);
+extern int cbCfgWidth(void);
+extern const wchar_t *cbCfgTermClass(void);
+extern const wchar_t *cbCfgTermTitle(void);
 extern int cbSubsEnabled(void);
 extern void cbSubsStart(void);
 extern void cbSubsSetRotateSec(int sec);
@@ -686,11 +694,74 @@ static int textWidthPx(const wchar_t *s) {
 static void dbg(const char *fmt, ...);
 #define KW_SCRIPT_NAME "chocobar-geometry"   // defined here: geomPump needs it
 static int kwScriptPath(char *out, size_t cap);   // defined below, with the installer
+static int scriptInstalledStale(const char *path);
+static int scriptRewriteInstalled(const char *path);
 static GeomReport g_geom;             // last report received
 static time_t g_geomAt = 0;           // when it arrived
 static GeomBus g_bus = { -1 };       // -1 = not connected (a zero struct would read as fd 0)
 static time_t g_busRetryAt = 0;
 static time_t g_scriptCheckAt = 0;    // last isScriptLoaded probe
+
+static int isFollowingWindow(void) {
+    return cbCfgFollow() && cbCfgAlign() == 1;
+}
+
+static void termFilterStrings(char *cls, size_t clsCap, char *title, size_t titleCap) {
+    const wchar_t *wc = cbCfgTermClass();
+    const wchar_t *wt = cbCfgTermTitle();
+    cls[0] = 0;
+    title[0] = 0;
+    if (wc && *wc) WideCharToMultiByte(65001, 0, wc, -1, cls, (int)clsCap, NULL, NULL);
+    if (wt && *wt) WideCharToMultiByte(65001, 0, wt, -1, title, (int)titleCap, NULL, NULL);
+}
+
+static void termFilterPush(void) {
+    char cls[256], title[256];
+    termFilterStrings(cls, sizeof(cls), title, sizeof(title));
+    geomBusSetFilter(cls, title);
+}
+
+static int defaultTerminalClass(const char *cls) {
+    static const char *const terms[] = {
+        "kitty", "konsole", "alacritty", "foot", "wezterm",
+        "org.wezfurlong.wezterm", "ghostty", "com.mitchellh.ghostty",
+        "xterm", "urxvt", "rxvt", "st", "terminator", "tilix",
+        "gnome-terminal-server", "org.gnome.Terminal", "xfce4-terminal",
+        "lxterminal", "qterminal", "cool-retro-term", "contour",
+        "blackbox", "warp-terminal", NULL
+    };
+    for (int i = 0; terms[i]; i++) {
+        if (strcasecmp(cls, terms[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int classSpecMatches(const char *cls, const char *spec) {
+    if (!cls || !*cls) return 0;
+    if (!spec || !*spec) return defaultTerminalClass(cls);
+    const char *p = spec;
+    while (*p) {
+        while (*p == ',' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *end = p;
+        while (*end && *end != ',') end++;
+        const char *trim = end;
+        while (trim > p && (trim[-1] == ' ' || trim[-1] == '\t')) trim--;
+        size_t len = (size_t)(trim - p);
+        if (len > 0 && strlen(cls) == len && strncasecmp(cls, p, len) == 0) return 1;
+        p = *end ? end + 1 : end;
+    }
+    return 0;
+}
+
+static int geomReportMatches(const GeomReport *rep) {
+    if (!rep || !rep->valid) return 0;
+    char cls[256], title[256];
+    termFilterStrings(cls, sizeof(cls), title, sizeof(title));
+    if (!classSpecMatches(rep->cls, cls)) return 0;
+    if (title[0] && !strcasestr(rep->title, title)) return 0;
+    return 1;
+}
 
 // ---- one KWin helper, ever ---------------------------------------------------------
 // KWin runs every loadScript as a NEW instance of the same file, and geomwatch.js
@@ -791,7 +862,7 @@ static void geomPump(time_t now) {
         if (now < g_busRetryAt) return;
         g_busRetryAt = now + 5;
         if (!geomBusConnect(&g_bus)) {
-            if (cbCfgAlign() == 1 && !g_geom.valid)
+            if (isFollowingWindow() && !g_geom.valid)
                 fprintf(stderr, "chocobar: no terminal geometry (%s); bar.align 1 needs "
                                 "chocobar-linux --install-geometry\n", geomBusLastError());
             return;
@@ -799,31 +870,16 @@ static void geomPump(time_t now) {
         g_bus.fd = 1;   // connected
         g_scriptCheckAt = 0;   // probe the script state on the fresh connection
     }
-    // SELF-HEAL: anything that unloads the KWin helper (a KWin restart, another
-    // tool calling unloadScript) drops bar.align 1 WITHOUT telling the bar, and
-    // it used to stay lost for the rest of the bar's life - measured three times
-    // on this machine. Probe occasionally and reload ONLY when it is really gone.
-    //
-    // The `loaded == 0` test is what keeps this from stacking copies. KWin runs
-    // every loadScript as a NEW instance of the same file, and the helper polls
-    // the compositor's main thread every 250 ms, so a reload on a script that is
-    // already loaded doubles the compositor's work - two copies froze the whole
-    // desktop for a minute on 2026-10-24. A reload is therefore only ever issued
-    // for a script KWin says is NOT loaded, and geomBusReloadScript unloads
-    // first so even a race between two bar processes ends with one instance.
-    // The probe is one small D-Bus call every 30 s, not a hot loop.
     if (now >= g_scriptCheckAt) {
         g_scriptCheckAt = now + 30;
-        // Only the bar that owns org.chocobar.Geom may manage the helper. A
-        // second bar (a dev build beside the released one, or a service restart
-        // overlapping the old process) must not install, reload or unload a
-        // compositor-side script that belongs to the other bar's session: two
-        // pollers stacked in KWin is exactly what froze the desktop for a minute
-        // on 2026-10-24. Such a bar reports it once and stays out of the way.
-        int loaded = geomBusOwnsName() ? geomBusScriptLoaded(KW_SCRIPT_NAME) : -1;
-        if (loaded == 0) {
+        // Only the bar that owns org.chocobar.Geom may manage the helper.
+        if (geomBusOwnsName()) {
             char sp[600];
-            if (kwScriptPath(sp, sizeof(sp)) && scriptLockAcquire()) {
+            int havePath = kwScriptPath(sp, sizeof(sp));
+            if (havePath && scriptInstalledStale(sp) && scriptLockAcquire()) {
+                if (scriptRewriteInstalled(sp) && geomBusReloadScript(sp, KW_SCRIPT_NAME))
+                    dbg("kwin script updated on disk; reloaded it (one instance)");
+            } else if (geomBusScriptLoaded(KW_SCRIPT_NAME) == 0 && havePath && scriptLockAcquire()) {
                 // re-check under the lock: another bar process may have loaded it
                 // between the probe above and the lock being taken
                 if (geomBusScriptLoaded(KW_SCRIPT_NAME) == 0 &&
@@ -841,22 +897,30 @@ static void geomPump(time_t now) {
         g_bus.fd = -1;
         return;
     }
-    if (n > 0) {
+    if (n > 0 && geomReportMatches(&rep)) {
         g_geom = rep; g_geomAt = now;
         dbg("geom report: cls=%s w=%d x=%d y=%d sw=%d", rep.cls, rep.width, rep.x, rep.y, rep.screenW);
     }
 }
 
 // The width and x for the current align mode. Returns 1 when the width came from
-// a terminal or the screen (the caller then keeps the y it was given), 0 for a
-// content-sized bar.
+// a followed window or the screen (the caller then keeps the y it was given),
+// 0 for a content-sized or explicitly sized bar.
 static int applyAlign(int *outW, int *outX) {
     int align = cbCfgAlign();
     static int logged = -1;
     if (align != logged) {
         logged = align;
-        dbg("applyAlign: align=%d geom.valid=%d w=%d x=%d age=%ld",
-            align, g_geom.valid, g_geom.width, g_geom.x, (long)(time(NULL) - g_geomAt));
+        dbg("applyAlign: follow=%d align=%d geom.valid=%d w=%d x=%d age=%ld",
+            cbCfgFollow(), align, g_geom.valid, g_geom.width, g_geom.x, (long)(time(NULL) - g_geomAt));
+    }
+    if (!cbCfgFollow()) {
+        if (align == 2 && cbCfgWidth() <= 0 && !cbCfgHasX()) {
+            *outW = DisplayWidth(g_dpy, g_screen);
+            *outX = 0;
+            return 1;
+        }
+        return 0;
     }
     if (align == 2) {
         *outW = DisplayWidth(g_dpy, g_screen);
@@ -935,7 +999,10 @@ static void resizeToContent(void) {
     if (w < 80) w = 80;
     int alignedX = 0;
     int aw = 0;
-    if (applyAlign(&aw, &alignedX)) {
+    if (!cbCfgFollow() && cbCfgWidth() > 0) {
+        w = (int)(cbCfgWidth() * g_scale + 0.5);
+        if (w < 80) w = 80;
+    } else if (applyAlign(&aw, &alignedX)) {
         // never narrower than the chips: a terminal narrower than the readouts
         // would clip them, so the chips win and the bar sticks out
         if (aw > w) w = aw;
@@ -968,7 +1035,7 @@ static int g_hidden;             // no room above the terminal: bar unmapped
 // stopped helper or a KWin restart drops the bar to the top instead of pinning
 // it to a terminal that no longer exists.
 static int barYFor(void) {
-    if (cbCfgAlign() == 1 && g_geom.valid && time(NULL) - g_geomAt < 30) {
+    if (isFollowingWindow() && g_geom.valid && time(NULL) - g_geomAt < 30) {
         // g_geom carries LOGICAL pixels (KWin's coordinate space); the config's
         // height and gap are CSS px, so the arithmetic stays logical and only
         // the result is scaled - exactly p_ui.c's ef.top - bh - gap. bh is the
@@ -978,13 +1045,21 @@ static int barYFor(void) {
         if (yLog < 0) return -1;
         return (int)(yLog * g_scale + 0.5);
     }
+    if (!cbCfgFollow() && cbCfgHasY()) {
+        return (int)(cbCfgY() * g_scale + 0.5);
+    }
     return (int)(cbCfgGap() * g_scale + 0.5);
 }
 
-static void positionInit(int screenW) {
+static int barXFor(int screenW, int w) {
     int aw = 0, ax = 0;
-    if (applyAlign(&aw, &ax)) g_x = ax;
-    else g_x = (screenW - g_w) / 2;
+    if (applyAlign(&aw, &ax)) return ax;
+    if (!cbCfgFollow() && cbCfgHasX()) return (int)(cbCfgX() * g_scale + 0.5);
+    return (screenW - w) / 2;
+}
+
+static void positionInit(int screenW) {
+    g_x = barXFor(screenW, g_w);
     int wantY = barYFor();
     g_y = wantY < 0 ? (int)(cbCfgGap() * g_scale + 0.5) : wantY;
     if (wantY < 0) g_hidden = 1;
@@ -1036,6 +1111,21 @@ static int chipClickable(const Chip *c) {
            (c->icon == SVG_DIAMOND || c->icon == SVG_BOW || c->icon == SVG_GAUGE);
 }
 
+// Shared toggle for both dashboard chips and the tray menu: clicking the
+// currently open board closes it; clicking the OTHER board closes the open one
+// and schedules the requested one to open immediately.
+static void toggleDashboard(int kind) {
+    if (kind == 1) {
+        if (dashWin() != None) { dashClose(); paint(); return; }
+        if (subsWin() != None) { subsClose(); paint(); }
+        g_dashPending = 1;
+    } else if (kind == 2) {
+        if (subsWin() != None) { subsClose(); paint(); return; }
+        if (dashWin() != None) { dashClose(); paint(); }
+        g_dashPending = 2;
+    }
+}
+
 static void onButton(XButtonEvent *e) {
     dbg("ButtonPress button=%u x_root=%d y_root=%d", e->button, e->x_root, e->y_root);
     if (e->time) g_lastInputTime = e->time;
@@ -1043,29 +1133,14 @@ static void onButton(XButtonEvent *e) {
     // a fresh click is a fresh gesture, and its release must be honoured
     g_swallowRelease = 0;
     if (e->button == 1) {
-        // a left click on the token chip opens the dashboard (the Windows bar's
-        // behaviour); a left click on the pet chip toggles the pet process
-        // (p_ui.c's CT_PET click); anywhere else is inert - the bar is not
-        // draggable
+        // a left click on the token/subs chips opens or switches dashboards;
+        // a left click on the pet chip toggles the pet process; anywhere else
+        // is inert - the bar is not draggable
         int hit = chipAt(e->x);
         if (hit >= 0 && chipClickable(&g_chips[hit])) {
-            if (g_chips[hit].icon == SVG_GAUGE) {
-                // the subscription chip, the Windows bar's SVG_GAUGE wiring
-                if (dashWin() != None) { dashClose(); paint(); }
-                else if (subsWin() != None) { subsClose(); paint(); }
-                else g_dashPending = 2;
-            } else if (g_chips[hit].icon == SVG_DIAMOND) {
-                // TOGGLE, the Windows dashToggle behaviour: a second click on
-                // the tokens chip closes the board instead of opening a second
-                // one. This is the "I can open so many dashboards and they
-                // crash" report: the bar had no toggle at all, so every click
-                // mapped another window.
-                // toggle: a second activation closes the board that is open
-                // (either one), and neither open can leak a second window
-                if (dashWin() != None) { dashClose(); paint(); }
-                else if (subsWin() != None) { subsClose(); paint(); }
-                else g_dashPending = 1;
-            } else if (g_chips[hit].icon == SVG_BOW) petToggle();
+            if (g_chips[hit].icon == SVG_GAUGE) toggleDashboard(2);
+            else if (g_chips[hit].icon == SVG_DIAMOND) toggleDashboard(1);
+            else if (g_chips[hit].icon == SVG_BOW) petToggle();
         }
     }
     // A button-3 PRESS does nothing here: the menu opens on the RELEASE, the
@@ -1481,6 +1556,11 @@ static void reloadConfig(void) {
     // subs.rotateSec: how long each plan stays on the gauge chip (p_ui.c does
     // the same on Windows, right after loadConfig)
     cbSubsSetRotateSec(cbCfgSubsRotateSec());
+    termFilterPush();
+    if (g_geom.valid && !geomReportMatches(&g_geom)) {
+        g_geom.valid = 0;
+        g_geomAt = 0;
+    }
     resolveFontFamily();
 }
 
@@ -2007,18 +2087,10 @@ static void handleMenuChoice(int choice) {
     dbg("menu choice = %d", choice);
     switch (choice) {
         case MENU_TOKEN_DASH:
-            // the menu toggles too, exactly like the chip (Windows dashToggle is
-            // reached from both the chip and the tray item)
-            if (dashWin() != None) { dashClose(); paint(); }
-            else if (subsWin() != None) { subsClose(); paint(); }
-            else g_dashPending = 1;
+            toggleDashboard(1);
             break;
         case MENU_SUBS_DASH:
-            // the subscription board is a window like the token board, so it is
-            // opened the same way (a toggle: the menu item closes an open one)
-            if (dashWin() != None) { dashClose(); paint(); }
-            else if (subsWin() != None) { subsClose(); paint(); }
-            else g_dashPending = 2;
+            toggleDashboard(2);
             break;
         case MENU_AUTO_START: {
             // the menu IS the control, like the Windows Run value: the config
@@ -2086,21 +2158,42 @@ static const char *g_geomScript =
 #include "geomwatch.js.inc"
 ;
 
-static int installGeometry(void) {
-    char path[600], dir[600];
-    if (!kwScriptPath(path, sizeof(path))) { fprintf(stderr, "chocobar: no HOME\n"); return 1; }
+static int scriptInstalledStale(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0; // not installed: do not touch
+    size_t wantLen = strlen(g_geomScript);
+    char *buf = malloc(wantLen + 2);
+    if (!buf) { fclose(f); return 0; }
+    size_t n = fread(buf, 1, wantLen + 1, f);
+    fclose(f);
+    int stale = (n != wantLen || memcmp(buf, g_geomScript, wantLen) != 0);
+    free(buf);
+    return stale;
+}
+
+static int scriptRewriteInstalled(const char *path) {
+    char dir[600];
     snprintf(dir, sizeof(dir), "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) { *slash = 0; }
-    // mkdir -p the whole chain
     for (char *p = dir + 1; *p; p++) {
         if (*p == '/') { *p = 0; mkdir(dir, 0755); *p = '/'; }
     }
     mkdir(dir, 0755);
     FILE *f = fopen(path, "w");
-    if (!f) { fprintf(stderr, "chocobar: cannot write %s: %s\n", path, strerror(errno)); return 1; }
+    if (!f) return 0;
     fputs(g_geomScript, f);
     fclose(f);
+    return 1;
+}
+
+static int installGeometry(void) {
+    char path[600];
+    if (!kwScriptPath(path, sizeof(path))) { fprintf(stderr, "chocobar: no HOME\n"); return 1; }
+    if (!scriptRewriteInstalled(path)) {
+        fprintf(stderr, "chocobar: cannot write %s: %s\n", path, strerror(errno));
+        return 1;
+    }
     printf("installed %s\n", path);
     // Tell KWin to load and start it. This goes through geomBusReloadScript so
     // the reinstall takes the SAME path as the self-heal: unload first, then
@@ -2284,7 +2377,7 @@ int main(int argc, char **argv) {
     // a moment to report before sizing: otherwise the window is born at the
     // content width and visibly pops to the terminal width a second later.
     // Bounded at 700 ms, and only when align asks for it.
-    if (cbCfgAlign() == 1) {
+    if (isFollowingWindow()) {
         for (int i = 0; i < 70 && !g_geom.valid; i++) {
             geomPump(time(NULL));
             if (g_geom.valid) break;
@@ -2457,7 +2550,7 @@ int main(int argc, char **argv) {
                     // manager places a managed window from the hints it reads on
                     // map, so mapping first shows it at the old position for a
                     // frame
-                    int wantX = aligned ? ax : g_x;
+                    int wantX = aligned ? ax : ((!cbCfgFollow() || cbCfgAlign() != 1) ? barXFor(DisplayWidth(g_dpy, g_screen), g_w) : g_x);
                     if (wantX != g_x || wantY != g_y) moveWindow(wantX, wantY);
                     if (g_hidden) { g_hidden = 0; XMapWindow(g_dpy, g_win); afterMap(); }
                 }

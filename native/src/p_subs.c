@@ -1030,26 +1030,27 @@ static DWORD WINAPI agyModelsThread(LPVOID lp) {
     return 0;
 }
 
-// per-family model keys in priority order, exactly the keys pi-quota-inject
-// picks: the first key that carries a quotaInfo wins for that family
-static const char *agyFamKeys[2][5] = {
-    { "gemini-3.8-flash-tiered", "gemini-3.7-flash-tiered", "gemini-3.6-flash-high", "gemini-pro-agent", NULL },
-    { "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium", NULL, NULL }
+// per-family model keys in priority order, the first key that carries a
+// quotaInfo wins for that family
+static const char *agyFamKeys[2][8] = {
+    { "gemini-3.8-flash-tiered", "gemini-3.7-flash-tiered", "gemini-3.6-flash-high",
+      "gemini-4-hydrogen-sonar", "gemini-3-flash", "gemini-2.5-flash", "gemini-pro-agent", NULL },
+    { "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium", NULL, NULL, NULL, NULL, NULL }
 };
 
-// Fetch /v1internal:fetchAvailableModels on BOTH endpoints CONCURRENTLY and
-// merge them into the family slots: production is AUTHORITATIVE, the
-// daily/sandbox endpoint only fills a family production does not report, so
-// the 5h pool survives (pi-quota-inject.mjs's Object.assign let the daily
-// entry ERASE it). Each call costs ~1 s of pure server latency for ~160 KB,
-// so serialising them doubled the most expensive part of a subs cycle.
-// Returns 1 if both endpoints were attempted, 0 if neither, -1 on a 401.
+#define AGY_HOST_COUNT 3
+
+// Fetch /v1internal:fetchAvailableModels on all Antigravity endpoints
+// concurrently and merge them into the family slots: the daily sandbox
+// endpoint (h=0) is authoritative for Antigravity, with daily (h=1) and prod
+// (h=2) filling in only if an earlier endpoint did not report that family.
+// Returns 1 if any endpoint was attempted, 0 if none, -1 on a 401.
 static int agyFetchModels(const wchar_t *const *hosts, const wchar_t *hdrs, const wchar_t *project,
                           int timeoutMs, int debug,
                           double *famRf, long long *famReset, int *famHave, int *famSrc) {
-    AgyModelsJob mj[2];
-    HANDLE mth[2]; int started[2] = { 0, 0 };
-    for (int h = 0; h < 2; h++) {
+    AgyModelsJob mj[AGY_HOST_COUNT];
+    HANDLE mth[AGY_HOST_COUNT]; int started[AGY_HOST_COUNT] = { 0 };
+    for (int h = 0; h < AGY_HOST_COUNT; h++) {
         memset(&mj[h], 0, sizeof(mj[h]));
         mj[h].host = hosts[h];
         mj[h].hdrs = hdrs; mj[h].project = project; mj[h].timeoutMs = timeoutMs;
@@ -1062,13 +1063,13 @@ static int agyFetchModels(const wchar_t *const *hosts, const wchar_t *hdrs, cons
     // join and close every thread that was created: a thread that is still
     // running keeps writing into mj[] (and, when this was called speculatively,
     // into the CALLER's stack frame) after this function returns
-    for (int h = 0; h < 2; h++) {
+    for (int h = 0; h < AGY_HOST_COUNT; h++) {
         if (!started[h]) continue;
         WaitForSingleObject(mth[h], INFINITE);
         CloseHandle(mth[h]);
     }
     int attempted = 0, auth401 = 0;
-    for (int h = 0; h < 2; h++) {
+    for (int h = 0; h < AGY_HOST_COUNT; h++) {
         int st = 0, bl = 0; char *resp;
         if (started[h]) { st = mj[h].st; bl = mj[h].bl; resp = mj[h].resp; }
         else {
@@ -1129,7 +1130,7 @@ static int agyFetchModels(const wchar_t *const *hosts, const wchar_t *hdrs, cons
                                     if (!famHave[f]) better = 1;
                                     else if (h == famSrc[f])
                                         better = !famReset[f] || (rst && rst <= famReset[f]);
-                                    else better = (h == 0);
+                                    else better = (h < famSrc[f]);
                                     if (better) {
                                         famHave[f] = 1;
                                         famSrc[f] = h;
@@ -1163,7 +1164,7 @@ static int agyFetchSummary(const wchar_t *const *hosts, const wchar_t *hdrs, con
     int ml = snprintf(mbody, sizeof(mbody), "{\"project\":\"%ls\"}", project);
     if (ml <= 0 || ml >= (int)sizeof(mbody)) return 0;
     int auth401 = 0;
-    for (int h = 0; h < 2; h++) {
+    for (int h = 0; h < AGY_HOST_COUNT; h++) {
         int st = 0, bl = 0;
         char *resp = subsHttpPost("summary", AGY_UA, hosts[h], 0, L"/v1internal:retrieveUserQuotaSummary",
                                   hdrs, mbody, ml, 0, timeoutMs, &st, &bl);
@@ -1294,7 +1295,13 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
         subsSetState(idx, 0, 0);
         return 0;
     }
-    const wchar_t *hosts[2] = { L"cloudcode-pa.googleapis.com", L"daily-cloudcode-pa.sandbox.googleapis.com" };
+    // Prefer the Antigravity daily sandbox endpoint first, then daily, then
+    // prod fallback (the prod host can hold separate/stale quota).
+    const wchar_t *hosts[AGY_HOST_COUNT] = {
+        L"daily-cloudcode-pa.sandbox.googleapis.com",
+        L"daily-cloudcode-pa.googleapis.com",
+        L"cloudcode-pa.googleapis.com"
+    };
     wchar_t plan[24] = L"";   // paidTier.name, else currentTier.name, else "Antigravity"
     int planSet = 0;           // set once a name actually landed in plan[]
     // The models calls are the expensive half of the cycle (~1 s of pure server
@@ -1317,7 +1324,7 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
     // Plan label + project discovery. loadCodeAssist runs on EVERY cycle:
     // the stored projectId used to short-circuit it, so the panel kept the
     // fallback label instead of the account's real tier ("Google AI Pro").
-    for (int h = 0; h < 2; h++) {
+    for (int h = 0; h < AGY_HOST_COUNT; h++) {
         int st = 0, bl = 0;
         // the length MUST be the full literal: a hard-coded count that was 4
         // short truncated the JSON, so Google answered 400 on every call
@@ -1357,7 +1364,7 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
             HeapFree(GetProcessHeap(), 0, t);
         }
         HeapFree(GetProcessHeap(), 0, resp);
-        if (st == 200 || st == 403) break; // definitive answer
+        if (st == 200) break; // definitive answer
     }
     if (cfg->debug) { char lb[80]; sprintf(lb, "[wizbar] subs agy: loadCodeAssist phase %llu ms", GetTickCount64() - tAgy); writeLogA(lb); }
     static const wchar_t *famNames[2] = { L"Gemini", L"Claude/GPT" };
@@ -1431,10 +1438,8 @@ static int subsFetchAntigravity(const Config *cfg, int idx) {
             if (!famHave[f]) continue;
             memset(&wins[nw], 0, sizeof(SubsWin));
             lstrcpynW(wins[nw].label, famNames[f], 24);
-            // the label names the pool the row holds - a property of the endpoint
-            // that reported it (production = the 5h window, the daily endpoint =
-            // the ~24h one), never inferred from how far away the reset is
-            const wchar_t *per = famSrc[f] == 0 ? L"5h" : L"day";
+            // fetchAvailableModels reports the 5h rolling window on all endpoints
+            const wchar_t *per = L"5h";
             int ln = lstrlenW(wins[nw].label);
             if (ln < 23) { wins[nw].label[ln++] = L' '; lstrcpynW(wins[nw].label + ln, per, 24 - ln); }
             wins[nw].rem = famRf[f] < 0 ? -1 : (int)(famRf[f] * 100.0 + 0.5);

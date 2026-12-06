@@ -14,7 +14,8 @@
 
 typedef struct {
     int valid;         // 1 = a usable report
-    char cls[64];      // the terminal's resource class
+    char cls[64];      // the target window's resource class
+    char title[256];   // the target window's title (optional 6th Report arg)
     int width;         // logical px
     int x, y;          // logical px
     int screenW;       // logical px
@@ -42,6 +43,10 @@ int geomBusOwnsName(void);
 // last one wins), or -1 if the connection is gone - in which case it has already
 // been released and the caller must call geomBusConnect again.
 int geomBusPoll(GeomBus *bus, GeomReport *out);
+
+// Publish the configured terminal.className / terminal.title filter back to
+// the KWin script via Report/GetFilter replies.
+void geomBusSetFilter(const char *cls, const char *title);
 
 void geomBusClose(GeomBus *bus);
 

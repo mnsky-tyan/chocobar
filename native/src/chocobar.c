@@ -404,6 +404,9 @@ typedef struct {
     //       geometry falls back to centre)
     //   2 = span the whole screen width
     int barAlign;
+    int barFollow;              // bar.follow (bool, default 1): follow a window vs static rect
+    int barX, barY, barWidth;   // bar.x, bar.y, bar.width (CSS px); barWidth <= 0 = auto
+    int barHasX, barHasY;       // 1 when bar.x / bar.y were explicitly provided
     wchar_t *tint, *backdrop, *fontFamily;
 
     wchar_t *fg, *fgDim, *pink, *pinkDeep, *divider, *warn, *pinkBg, *yellow, *good;
@@ -1001,6 +1004,9 @@ static void parseConfigInto(Config *c, const char *js, jsmntok_t *t, int root) {
     c->iconOpacity = 90; // Electron: .seg svg { opacity: 0.9 }
     c->barRadius = 8;
     c->barAlign = 0;
+    c->barFollow = 1;
+    c->barX = 0; c->barY = 0; c->barWidth = 0;
+    c->barHasX = 0; c->barHasY = 0;
     lstrcpynW(c->heatmap[0], L"#F1ECD8", 12); lstrcpynW(c->heatmap[1], L"#F6D8E0", 12);
     lstrcpynW(c->heatmap[2], L"#EFB7C7", 12); lstrcpynW(c->heatmap[3], L"#E28FB0", 12);
     lstrcpynW(c->heatmap[4], L"#C95E8F", 12);
@@ -1040,6 +1046,22 @@ static void parseConfigInto(Config *c, const char *js, jsmntok_t *t, int root) {
         c->barAlign   = jintTok(js, t, jobjGet(js, t, bar, "align"), c->barAlign);
         if (c->barAlign < 0) c->barAlign = 0;
         if (c->barAlign > 2) c->barAlign = 2;
+        int fk = jobjGet(js, t, bar, "follow");
+        if (fk < 0) fk = jobjGet(js, t, bar, "followWindow");
+        c->barFollow = jboolDefault(js, t, fk, 1);
+        int xk = jobjGet(js, t, bar, "x");
+        if (xk >= 0 && t[xk].type == JSMN_PRIMITIVE) {
+            c->barX = jintTok(js, t, xk, 0);
+            c->barHasX = 1;
+        }
+        int yk = jobjGet(js, t, bar, "y");
+        if (yk >= 0 && t[yk].type == JSMN_PRIMITIVE) {
+            c->barY = jintTok(js, t, yk, 0);
+            c->barHasY = 1;
+        }
+        c->barWidth = jintTok(js, t, jobjGet(js, t, bar, "width"), 0);
+        if (c->barWidth < 0) c->barWidth = 0;
+        if (c->barWidth > 0 && c->barWidth < 80) c->barWidth = 80;
     }
     int theme = jobjGet(js, t, root, "theme");
     if (theme >= 0) {

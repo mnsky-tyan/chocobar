@@ -723,5 +723,24 @@ function check(name, ok, detail) {
     'a kwinrc the user keeps as a link must not be replaced by a plain file, and realpath under fortify aborts over a buffer shorter than PATH_MAX');
 }
 
+// --- follow toggle, static rect, dashboard switching, and Antigravity endpoint ---
+{
+  const cf = fs.readFileSync(path.join(__dirname, '..', 'native', 'src', 'chocobar.c'), 'utf8');
+  const lx = fs.readFileSync(path.join(__dirname, '..', 'linux', 'src', 'main.c'), 'utf8');
+  const ps = fs.readFileSync(path.join(__dirname, '..', 'native', 'src', 'p_subs.c'), 'utf8');
+  check('config: bar.follow and static bar.x/y/width are parsed',
+    /c->barFollow\s*=/.test(cf) && /jobjGet\(js, t, bar, "x"\)/.test(cf) &&
+    /jobjGet\(js, t, bar, "y"\)/.test(cf) && /jobjGet\(js, t, bar, "width"\)/.test(cf),
+    'follow:false lets the bar sit at a fixed x/y/width/height');
+  check('linux: switching dashboards closes the old one and queues the other',
+    /static void toggleDashboard\(int kind\)/.test(lx) &&
+    /if \(subsWin\(\) != None\) \{ subsClose\(\); paint\(\); \}\s*\n\s*g_dashPending = 1;/.test(lx) &&
+    /if \(dashWin\(\) != None\) \{ dashClose\(\); paint\(\); \}\s*\n\s*g_dashPending = 2;/.test(lx),
+    'clicking the other dashboard chip or menu item must switch immediately instead of only closing');
+  check('subs: antigravity queries the daily sandbox host before prod',
+    /L"daily-cloudcode-pa\.sandbox\.googleapis\.com",\s*\n\s*L"daily-cloudcode-pa\.googleapis\.com",\s*\n\s*L"cloudcode-pa\.googleapis\.com"/.test(ps),
+    'Antigravity IDE quota lives on daily-cloudcode-pa.sandbox; querying cloudcode-pa first returned stale 100%/97%');
+}
+
 console.log(failures === 0 ? 'All portable checks passed.' : `FAILURES: ${failures}`);
 process.exit(failures === 0 ? 0 : 1);

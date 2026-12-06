@@ -731,5 +731,15 @@ int cbCfgSubsRotateSec(void) { return g_cfg.subsRotateSec; }
 // on (p_ui.c); the Linux subs board reads it before printing its own, so the
 // documented skip diagnostic exists on both platforms.
 int cbCfgDebug(void) { return g_cfg.debug; }
+// bar window-follow toggle and static rect defaults (CSS px)
+int cbCfgFollow(void) { return g_cfg.barFollow; }
+int cbCfgHasX(void) { return g_cfg.barHasX; }
+int cbCfgX(void) { return g_cfg.barX; }
+int cbCfgHasY(void) { return g_cfg.barHasY; }
+int cbCfgY(void) { return g_cfg.barY; }
+int cbCfgWidth(void) { return g_cfg.barWidth; }
+// terminal.className and terminal.title: which window to follow
+const wchar_t *cbCfgTermClass(void) { return g_cfg.terminalClassName ? g_cfg.terminalClassName : L""; }
+const wchar_t *cbCfgTermTitle(void) { return g_cfg.terminalTitle ? g_cfg.terminalTitle : L""; }
 
 #endif // CHOCOBAR_PORTABLE
