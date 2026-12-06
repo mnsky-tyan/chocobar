@@ -1164,12 +1164,34 @@ static const wchar_t *const g_termClasses[] = {
 };
 #define TERM_CLASS_COUNT ((int)(sizeof(g_termClasses) / sizeof(g_termClasses[0])))
 
+static int classListMatches(const wchar_t *cls, const wchar_t *spec) {
+    if (!cls || !*cls || !spec || !*spec) return 0;
+    const wchar_t *p = spec;
+    while (*p) {
+        while (*p == L',' || *p == L' ' || *p == L'\t') p++;
+        if (!*p) break;
+        const wchar_t *end = p;
+        while (*end && *end != L',') end++;
+        const wchar_t *trim = end;
+        while (trim > p && (trim[-1] == L' ' || trim[-1] == L'\t')) trim--;
+        int len = (int)(trim - p);
+        if (len > 0 && len < 128) {
+            wchar_t tok[128];
+            memcpy(tok, p, (size_t)len * sizeof(wchar_t));
+            tok[len] = 0;
+            if (!lstrcmpiW(cls, tok)) return 1;
+        }
+        p = *end ? end + 1 : end;
+    }
+    return 0;
+}
+
 static int isTerminalHwnd(HWND h) {
     if (!h || h == g_bar) return 0;
     wchar_t cls[64];
     if (!GetClassNameW(h, cls, 64)) return 0;
     int classOk = 0;
-    if (g_cfg.terminalClassName && *g_cfg.terminalClassName) classOk = !lstrcmpiW(cls, g_cfg.terminalClassName);
+    if (g_cfg.terminalClassName && *g_cfg.terminalClassName) classOk = classListMatches(cls, g_cfg.terminalClassName);
     else for (int i = 0; i < TERM_CLASS_COUNT; i++) {
         if (!lstrcmpiW(cls, g_termClasses[i])) { classOk = 1; break; }
     }
@@ -1184,20 +1206,31 @@ static int isTerminalHwnd(HWND h) {
 }
 
 static HWND findTerminalByProbe(void) {
-    // A configured className is AUTHORITATIVE: probe only that class and
-    // never fall back to the generic list (otherwise a no-match config like
-    // "don't follow anything" would silently attach to the first wt found).
+    // A configured className is AUTHORITATIVE: probe only the listed classes
+    // and never fall back to the generic list (otherwise a no-match config
+    // like "don't follow anything" would silently attach to the first wt found).
     if (g_cfg.terminalClassName && *g_cfg.terminalClassName) {
-        HWND h = FindWindowW(g_cfg.terminalClassName, NULL);
-        if (h && isTerminalHwnd(h)) return h;
-        // class+title: enumerate (FindWindowW only returns the first match)
-        if (g_cfg.terminalTitle && *g_cfg.terminalTitle) {
-            h = NULL;
-            for (;;) {
-                h = FindWindowExW(NULL, h, g_cfg.terminalClassName, NULL);
-                if (!h) break;
-                if (isTerminalHwnd(h)) return h;
+        const wchar_t *p = g_cfg.terminalClassName;
+        while (*p) {
+            while (*p == L',' || *p == L' ' || *p == L'\t') p++;
+            if (!*p) break;
+            const wchar_t *end = p;
+            while (*end && *end != L',') end++;
+            const wchar_t *trim = end;
+            while (trim > p && (trim[-1] == L' ' || trim[-1] == L'\t')) trim--;
+            int len = (int)(trim - p);
+            if (len > 0 && len < 128) {
+                wchar_t tok[128];
+                memcpy(tok, p, (size_t)len * sizeof(wchar_t));
+                tok[len] = 0;
+                HWND h = NULL;
+                for (;;) {
+                    h = FindWindowExW(NULL, h, tok, NULL);
+                    if (!h) break;
+                    if (isTerminalHwnd(h)) return h;
+                }
             }
+            p = *end ? end + 1 : end;
         }
         return NULL;
     }
@@ -1351,15 +1384,42 @@ static void petToggle(void) {
 
 
 static void followTick(void) {
+    if (!g_cfg.barFollow) {
+        g_term = NULL; g_nonrudeSet = 0;
+        if (g_owner) { SetWindowLongPtrW(g_bar, GWLP_HWNDPARENT, 0); g_owner = NULL; }
+        int sw = GetSystemMetrics(SM_CXSCREEN);
+        int bh = (int)(g_cfg.height * g_scale + 0.5);
+        if (bh < 8) bh = 24;
+        int bw = g_cfg.barWidth > 0 ? (int)(g_cfg.barWidth * g_scale + 0.5)
+               : (g_cfg.barAlign == 2 ? sw : (int)(800 * g_scale + 0.5));
+        if (bw < 80) bw = 80;
+        int bx = g_cfg.barHasX ? (int)(g_cfg.barX * g_scale + 0.5)
+               : (g_cfg.barAlign == 2 ? 0 : (sw - bw) / 2);
+        int by = g_cfg.barHasY ? (int)(g_cfg.barY * g_scale + 0.5)
+               : (int)(g_cfg.gap * g_scale + 0.5);
+        RECT target = { bx, by, bx + bw, by + bh };
+        int drifted = !g_haveTarget || memcmp(&target, &g_lastTarget, sizeof(RECT)) != 0 || !g_barVisible;
+        if (drifted) {
+            g_lastTarget = target;
+            g_haveTarget = 1;
+            SetWindowPos(g_bar, HWND_NOTOPMOST, bx, by, bw, bh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            g_barVisible = 1;
+            InvalidateRect(g_bar, NULL, FALSE);
+            UpdateWindow(g_bar);
+        }
+        return;
+    }
     // STICKY like the Electron build's tracker: attach once, keep the terminal
-    // until it dies, only then re-probe (foreground-wins). Re-targeting on
-    // every foreground switch would overlap a second bar tracking another
-    // terminal and yank the bar around while the user works in other apps.
-    if (g_term && IsWindow(g_term)) { /* keep */ }
+    // until it dies (or stops matching a hot-reloaded filter), only then
+    // re-probe (foreground-wins). Re-targeting on every foreground switch would
+    // overlap a second bar tracking another terminal and yank the bar around
+    // while the user works in other apps.
+    if (g_term && IsWindow(g_term) && isTerminalHwnd(g_term)) { /* keep */ }
     else {
+        g_term = NULL;
         HWND fg = GetForegroundWindow();
         if (isTerminalHwnd(fg)) g_term = fg;
-        else if (!g_term) g_term = findTerminalByProbe();
+        else g_term = findTerminalByProbe();
     }
     if (!g_term) { hideBar(); return; }
     if (!IsWindow(g_term)) {
@@ -3633,7 +3693,8 @@ static const char *g_template =
     "// Chocobar (native build) config. Saved on first run; hot-reloads on save.\r\n"
     "// Everything below is optional - delete a key and the built-in default applies.\r\n"
     "{\r\n"
-    "  \"bar\": { \"height\": 30, \"gap\": 12, \"fontSize\": 10, \"fontFamily\": \"Segoe Print\",\r\n"
+    "  // follow: true = track the target window (terminal.*); false = stay at bar.x/y/width/height\r\n"
+    "  \"bar\": { \"height\": 30, \"gap\": 12, \"follow\": true, \"fontSize\": 10, \"fontFamily\": \"Segoe Print\",\r\n"
     "            \"backgroundTint\": \"#E8D8C3\", \"backgroundAlpha\": 120, \"backdrop\": \"acrylic\", \"radius\": 8 },\r\n"
     "  \"theme\": { \"fg\": \"#080808\", \"fgDim\": \"#5a5245\", \"pink\": \"#F0DEE4\", \"pinkDeep\": \"#D493AA\", \"pinkBg\": \"#FEF7F9\",\r\n"
     "              \"yellow\": \"#D8C77A\", \"warn\": \"#A00000\", \"good\": \"#006400\", \"divider\": \"#D9CCB2\",\r\n"

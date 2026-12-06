@@ -74,6 +74,9 @@ Every `Default` in the tables below is that built-in fallback. The complete star
 | Key | Default | What it does |
 |---|---|---|
 | `height` | `24` | Bar height in CSS px. |
+| `width` | `0` | Bar width in CSS px when `follow` is `false` (`0` = auto-fit chips or `align: 2` full screen). |
+| `x` / `y` | centered / `gap` | Fixed bar position in CSS px when `follow` is `false`. |
+| `follow` | `true` | Follow a target window (`terminal.className` / `terminal.title`). Set `false` for a fixed bar at `x`, `y`, `width`, `height`. |
 | `gap` | `8` | Vertical offset between the terminal's top edge and the bar above it. |
 | `fontSize` | `12` | Chip text size. |
 | `fontFamily` | `"Cascadia Mono"` | Chip font. Takes a CSS font stack (`"'Segoe Print', cursive"` works); empty falls back to Segoe UI. |
@@ -289,8 +292,8 @@ tool stores a plain token you would rather not keep on disk at all, `auth` accep
 | Key | Default | What it does |
 |---|---|---|
 | `dashboard.width` / `dashboard.height` | `900` / `520` | Token dashboard window size. |
-| `terminal.className` | `""` | Pin one terminal window class (Win32 class name). Empty = probe Windows Terminal, conhost, VirtualConsole, and mintty by class, in that order. |
-| `terminal.title` | `""` | Optional title substring a followed window must contain (case-insensitive). Empty = any window of a probed class qualifies. |
+| `terminal.className` | `""` | Window class(es) to follow (comma-separated, case-insensitive). Empty = probe supported terminals by class. |
+| `terminal.title` | `""` | Optional title substring a followed window must contain (case-insensitive). Empty = any window of a matched class qualifies. |
 | `general.showTray` | `true` | Show the tray icon. |
 | `general.autoStart` | `true` | **First-run only** default for the `Start with Windows` menu item (writes the HKCU Run value). After the first run the menu is the control. If you later move the exe, the bar repoints the Run value to the path you are actually running - so "start with Windows" follows the file. |
 | `general.debug` | `false` | Verbose `[wizbar]` logging to `~/.wizbar/native.log`; on Linux the subs board's panels-fit line prints to stderr. |

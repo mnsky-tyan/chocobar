@@ -49,6 +49,14 @@ extern int  cbCfgTokensEnabled(void);
 extern int  cbCfgRescanSec(void);
 extern int  cbCfgHeight(void);
 extern int  cbCfgGap(void);
+extern int  cbCfgFollow(void);
+extern int  cbCfgHasX(void);
+extern int  cbCfgX(void);
+extern int  cbCfgHasY(void);
+extern int  cbCfgY(void);
+extern int  cbCfgWidth(void);
+extern const wchar_t *cbCfgTermClass(void);
+extern const wchar_t *cbCfgTermTitle(void);
 
 // ---- config -------------------------------------------------------------------
 //
@@ -145,15 +153,32 @@ static int runSelfTest(void) {
 // at all. A config-selected bundle-id allowlist is the natural next step and
 // is why the tracking helpers take a PID instead of a global.
 
-static pid_t frontmostPID(void) {
-    return [NSWorkspace sharedWorkspace].frontmostApplication.processIdentifier;
-}
-
 static pid_t ourPID(void) { return getpid(); }
 
 typedef struct { double x, y, w, h; BOOL valid; } WinRect;
 
-static NSArray<NSValue *> *windowsForPID(pid_t pid) {
+static NSString *wideToNS(const wchar_t *w) {
+    if (!w || !*w) return @"";
+    char buf[512];
+    int n = WideCharToMultiByte(65001, 0, w, -1, buf, sizeof(buf), NULL, NULL);
+    return n > 0 ? [NSString stringWithUTF8String:buf] : @"";
+}
+
+static BOOL appMatchesClassSpec(NSRunningApplication *app, NSString *spec) {
+    if (!spec.length) return YES;
+    if (!app) return NO;
+    NSString *name = app.localizedName ?: @"";
+    NSString *bid = app.bundleIdentifier ?: @"";
+    for (NSString *raw in [spec componentsSeparatedByString:@","]) {
+        NSString *tok = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!tok.length) continue;
+        if ([name caseInsensitiveCompare:tok] == NSOrderedSame ||
+            [bid caseInsensitiveCompare:tok] == NSOrderedSame) return YES;
+    }
+    return NO;
+}
+
+static NSArray<NSValue *> *windowsForPID(pid_t pid, NSString *titleFilter) {
     CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
     if (!list) return @[];
     NSMutableArray<NSValue *> *out = [NSMutableArray array];
@@ -166,6 +191,11 @@ static NSArray<NSValue *> *windowsForPID(pid_t pid) {
         CFNumberRef layer = (CFNumberRef)CFDictionaryGetValue(info, kCGWindowLayer);
         int layerNo = 0;
         if (layer && CFNumberGetValue(layer, kCFNumberIntType, &layerNo) && layerNo != 0) continue;
+        if (titleFilter.length) {
+            CFStringRef wname = (CFStringRef)CFDictionaryGetValue(info, kCGWindowName);
+            NSString *title = wname ? (__bridge NSString *)wname : @"";
+            if ([title rangeOfString:titleFilter options:NSCaseInsensitiveSearch].location == NSNotFound) continue;
+        }
         CFDictionaryRef b = (CFDictionaryRef)CFDictionaryGetValue(info, kCGWindowBounds);
         if (!b) continue;
         CGRect rect;
@@ -178,9 +208,9 @@ static NSArray<NSValue *> *windowsForPID(pid_t pid) {
     return out;
 }
 
-static WinRect largestWindowForPID(pid_t pid) {
+static WinRect largestWindowForPID(pid_t pid, NSString *titleFilter) {
     WinRect best = {0, 0, 0, 0, NO};
-    for (NSValue *v in windowsForPID(pid)) {
+    for (NSValue *v in windowsForPID(pid, titleFilter)) {
         WinRect r;
         [v getValue:&r];
         if (!best.valid || r.w * r.h > best.w * best.h) best = r;
@@ -189,9 +219,10 @@ static WinRect largestWindowForPID(pid_t pid) {
 }
 
 // The PID whose window the bar belongs to right now.
-static pid_t targetPID(void) {
-    pid_t fm = frontmostPID();
-    if (fm && fm != ourPID()) return fm;
+static pid_t targetPID(NSString *classFilter) {
+    NSRunningApplication *app = [NSWorkspace sharedWorkspace].frontmostApplication;
+    pid_t fm = app ? app.processIdentifier : 0;
+    if (fm && fm != ourPID() && appMatchesClassSpec(app, classFilter)) return fm;
     return 0;
 }
 
@@ -368,12 +399,30 @@ static void tick(void) {
     }
     tickCount++;
 
-    pid_t t = targetPID();
+    if (!cbCfgFollow()) {
+        NSScreen *screen = [NSScreen mainScreen];
+        if (!screen) { [g_panel orderOut:nil]; return; }
+        NSRect vf = screen.visibleFrame;
+        CGFloat mainH = NSHeight(screen.frame);
+        CGFloat bw = cbCfgWidth() > 0 ? cbCfgWidth() : 800;
+        CGFloat bh = g_height;
+        CGFloat bx = cbCfgHasX() ? cbCfgX() : NSMinX(vf) + (NSWidth(vf) - bw) / 2.0;
+        CGFloat appY = cbCfgHasY() ? (mainH - cbCfgY() - bh) : (NSMaxY(vf) - g_gap - bh);
+        NSRect want = NSMakeRect(bx, appY, bw, bh);
+        if (![g_panel isVisible]) [g_panel orderFrontRegardless];
+        [g_panel setFrame:want display:YES];
+        [g_panel displayIfNeeded];
+        return;
+    }
+
+    NSString *clsFilter = wideToNS(cbCfgTermClass());
+    NSString *titleFilter = wideToNS(cbCfgTermTitle());
+    pid_t t = targetPID(clsFilter);
     if (!t) {
         [g_panel orderOut:nil];
         return;
     }
-    WinRect target = largestWindowForPID(t);
+    WinRect target = largestWindowForPID(t, titleFilter);
     if (!target.valid) {
         [g_panel orderOut:nil];
         return;

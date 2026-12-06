@@ -31,6 +31,13 @@ static char g_err[200];
 // 1 while this process owns org.chocobar.Geom. Only that process may touch the
 // compositor-side helper (see geomBusOwnsName in the header).
 static int g_ownsName = 0;
+static char g_filterCls[256] = "";
+static char g_filterTitle[256] = "";
+
+void geomBusSetFilter(const char *cls, const char *title) {
+    snprintf(g_filterCls, sizeof(g_filterCls), "%s", cls ? cls : "");
+    snprintf(g_filterTitle, sizeof(g_filterTitle), "%s", title ? title : "");
+}
 
 static void recordError(const char *what) {
     snprintf(g_err, sizeof(g_err), "%s", what ? what : "unknown");
@@ -92,7 +99,7 @@ int geomBusConnect(GeomBus *bus) {
 
     // accept the call from any sender: the KWin script runs inside kwin_wayland
     // and its unique name changes with every KWin restart
-    const char *rule = "type='method_call',interface='org.chocobar.Geom',member='Report'";
+    const char *rule = "type='method_call',interface='org.chocobar.Geom'";
     dbus_bus_add_match(g_conn, rule, &err);
     if (dbus_error_is_set(&err)) {
         // without the match rule NO Report call is ever delivered, so reporting
@@ -104,6 +111,19 @@ int geomBusConnect(GeomBus *bus) {
         return 0;
     }
     return 1;
+}
+
+static void sendFilterReply(DBusMessage *msg) {
+    DBusMessage *reply = dbus_message_new_method_return(msg);
+    if (!reply) return;
+    const char *fc = g_filterCls;
+    const char *ft = g_filterTitle;
+    dbus_message_append_args(reply,
+                             DBUS_TYPE_STRING, &fc,
+                             DBUS_TYPE_STRING, &ft,
+                             DBUS_TYPE_INVALID);
+    dbus_connection_send(g_conn, reply, NULL);
+    dbus_message_unref(reply);
 }
 
 // Read and decode Report calls. Returns how many were decoded (the last wins),
@@ -127,17 +147,30 @@ int geomBusPoll(GeomBus *bus, GeomReport *out) {
         if (!msg) break;
 
         if (dbus_message_is_method_call(msg, "org.chocobar.Geom", "Report")) {
-            const char *cls = NULL;
+            const char *cls = NULL, *title = NULL;
             dbus_int32_t width = 0, x = 0, y = 0, screenW = 0;
-            if (dbus_message_get_args(msg, NULL,
-                                      DBUS_TYPE_STRING, &cls,
-                                      DBUS_TYPE_INT32, &width,
-                                      DBUS_TYPE_INT32, &x,
-                                      DBUS_TYPE_INT32, &y,
-                                      DBUS_TYPE_INT32, &screenW,
-                                      DBUS_TYPE_INVALID)) {
+            int decoded = dbus_message_get_args(msg, NULL,
+                                                DBUS_TYPE_STRING, &cls,
+                                                DBUS_TYPE_INT32, &width,
+                                                DBUS_TYPE_INT32, &x,
+                                                DBUS_TYPE_INT32, &y,
+                                                DBUS_TYPE_INT32, &screenW,
+                                                DBUS_TYPE_STRING, &title,
+                                                DBUS_TYPE_INVALID);
+            if (!decoded) {
+                title = NULL;
+                decoded = dbus_message_get_args(msg, NULL,
+                                                DBUS_TYPE_STRING, &cls,
+                                                DBUS_TYPE_INT32, &width,
+                                                DBUS_TYPE_INT32, &x,
+                                                DBUS_TYPE_INT32, &y,
+                                                DBUS_TYPE_INT32, &screenW,
+                                                DBUS_TYPE_INVALID);
+            }
+            if (decoded) {
                 memset(out, 0, sizeof(*out));
                 snprintf(out->cls, sizeof(out->cls), "%s", cls ? cls : "");
+                snprintf(out->title, sizeof(out->title), "%s", title ? title : "");
                 out->width = width;
                 out->x = x;
                 out->y = y;
@@ -147,11 +180,9 @@ int geomBusPoll(GeomBus *bus, GeomReport *out) {
             }
             // always answer, even a malformed call: the KWin script's callDBus
             // waits for a reply, and a blocked call there would stall its timer
-            DBusMessage *reply = dbus_message_new_method_return(msg);
-            if (reply) {
-                dbus_connection_send(g_conn, reply, NULL);
-                dbus_message_unref(reply);
-            }
+            sendFilterReply(msg);
+        } else if (dbus_message_is_method_call(msg, "org.chocobar.Geom", "GetFilter")) {
+            sendFilterReply(msg);
         }
         dbus_message_unref(msg);
     }
