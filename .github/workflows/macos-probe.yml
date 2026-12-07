@@ -32,10 +32,6 @@ name: macOS
 
 on:
   workflow_dispatch:
-  schedule:
-    # 03:17 UTC daily: cheap, and off the hour so it does not pile onto
-    # GitHub's busiest minute.
-    - cron: '17 3 * * *'
   push:
     paths:
       - 'macos/**'
