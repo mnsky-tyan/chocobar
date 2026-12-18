@@ -70,7 +70,12 @@ static void tokScanFinishedNotify(void);
 
 // ---- dashboard aggregation (filled by scanTokenCache) ----------------------
 #define DASH_MAX_APPS 12
-#define DASH_MAX_MODELS 64
+// 64 distinct "app|model" keys used to be the ceiling, and a gateway ledger
+// that names every route it ever tried (measured: 73 keys, junk test names
+// included) reached it - every model past it was dropped from the BY MODEL
+// table while its tokens still counted in the app and day totals, so the two
+// tables silently disagreed. A dropped row is never the right answer.
+#define DASH_MAX_MODELS 256
 #define DASH_MAX_DAYS 190
 // displayed by-model rows (Electron capped at 7; this store has 13 models and
 // a request asked for the space to be used, so the table reaches further)
@@ -109,6 +114,11 @@ static char g_modelLabel[DASH_MAX_MODELS][48]; // first-seen raw model id (displ
 static TokAgg g_modelAgg[DASH_MAX_MODELS];
 static int g_modelCount = 0;
 static TokAgg g_dayApp[DASH_MAX_DAYS][DASH_MAX_APPS]; // per-day per-app (day detail)
+// per-day per-model: the day-scoped BY MODEL table (a picked heatmap cell
+// ranks the models by THAT day, so a day with three models never reads
+// "+60 more"). Same day frame as g_dayApp: aged by dashDayRollover, cleared
+// with the seed reset, [DASH_MAX_DAYS-1] = today.
+static TokAgg g_dayModel[DASH_MAX_DAYS][DASH_MAX_MODELS];
 static long long g_tokWeek = 0, g_tokMonth = 0, g_tokAll = 0;
 static long long g_dayTot[DASH_MAX_DAYS]; // [DASH_MAX_DAYS-1] = today
 // Everything above these tables is the aggregation PRODUCER side, shared by
@@ -168,6 +178,7 @@ static void aggRecord(const char *app, int alen, long long ts,
         g_appAgg[ai].sum += vtotal;
         g_appAgg[ai].req++;
     }
+    int mi = -1;
     // byModel: Electron keys are "app|lowercased model" (case-insensitive
     // grouping), so the same model recorded under two casings merges
     if (model && mlen > 0 && ai >= 0) {
@@ -185,7 +196,6 @@ static void aggRecord(const char *app, int alen, long long ts,
         }
         n += mlen;
         mk[n] = 0;
-        int mi = -1;
         for (int i = 0; i < g_modelCount; i++)
             if (strncmp(g_modelName[i], mk, 47) == 0) { mi = i; break; }
         if (mi < 0 && g_modelCount < DASH_MAX_MODELS) {
@@ -214,6 +224,12 @@ static void aggRecord(const char *app, int alen, long long ts,
             g_dayApp[di][ai].cr += vcr; g_dayApp[di][ai].cw += vcw;
             g_dayApp[di][ai].sum += vtotal;
             g_dayApp[di][ai].req++;
+        }
+        if (mi >= 0) {
+            g_dayModel[di][mi].in += vin; g_dayModel[di][mi].out += vout;
+            g_dayModel[di][mi].cr += vcr; g_dayModel[di][mi].cw += vcw;
+            g_dayModel[di][mi].sum += vtotal;
+            g_dayModel[di][mi].req++;
         }
     }
 }
@@ -275,6 +291,7 @@ static void dashDayRollover(void) {
         if (days >= DASH_MAX_DAYS) {
             memset(g_dayTot, 0, sizeof(g_dayTot));
             memset(g_dayApp, 0, sizeof(g_dayApp));
+            memset(g_dayModel, 0, sizeof(g_dayModel));
         } else if (days > 0) {
             // g_dayTot/g_dayApp run oldest-first ([DASH_MAX_DAYS-1] = today), so
             // the buckets move toward LOWER indices
@@ -282,6 +299,8 @@ static void dashDayRollover(void) {
             memset(g_dayTot + DASH_MAX_DAYS - days, 0, (size_t)days * sizeof(g_dayTot[0]));
             memmove(g_dayApp, g_dayApp + days, (DASH_MAX_DAYS - days) * sizeof(g_dayApp[0]));
             memset(g_dayApp + DASH_MAX_DAYS - days, 0, (size_t)days * sizeof(g_dayApp[0]));
+            memmove(g_dayModel, g_dayModel + days, (DASH_MAX_DAYS - days) * sizeof(g_dayModel[0]));
+            memset(g_dayModel + DASH_MAX_DAYS - days, 0, (size_t)days * sizeof(g_dayModel[0]));
         }
     }
     g_dashMidnight = mid;
@@ -344,6 +363,7 @@ static void tokDrainPending(void) {
         memset(g_dayTot, 0, sizeof(g_dayTot));
         memset(g_appAgg, 0, sizeof(g_appAgg));
         memset(g_dayApp, 0, sizeof(g_dayApp));
+        memset(g_dayModel, 0, sizeof(g_dayModel));
         memset(g_modelAgg, 0, sizeof(g_modelAgg));
         g_appCount = 0;
         g_modelCount = 0;
@@ -510,6 +530,33 @@ long long cbTokDayAppCw(int daysBack, int i) {
 int cbTokDayAppReqs(int daysBack, int i) {
     int d = dayAggIndex(daysBack);
     return (d >= 0 && i >= 0 && i < g_appCount) ? (int)g_dayApp[d][i].req : 0;
+}
+// the per-day, per-model breakdown behind the day-scoped BY MODEL table. i
+// indexes the MODEL (the same index cbTokModel* take), `daysBack` 0 = today;
+// the row is zero when that model recorded nothing that day.
+long long cbTokDayModelSum(int daysBack, int i) {
+    if (daysBack < 0 || daysBack >= DASH_MAX_DAYS || i < 0 || i >= DASH_MAX_MODELS) return 0;
+    return g_dayModel[DASH_MAX_DAYS - 1 - daysBack][i].sum;
+}
+long long cbTokDayModelIn(int daysBack, int i) {
+    int d = dayAggIndex(daysBack);
+    return (d >= 0 && i >= 0 && i < g_modelCount) ? g_dayModel[d][i].in : 0;
+}
+long long cbTokDayModelOut(int daysBack, int i) {
+    int d = dayAggIndex(daysBack);
+    return (d >= 0 && i >= 0 && i < g_modelCount) ? g_dayModel[d][i].out : 0;
+}
+long long cbTokDayModelCr(int daysBack, int i) {
+    int d = dayAggIndex(daysBack);
+    return (d >= 0 && i >= 0 && i < g_modelCount) ? g_dayModel[d][i].cr : 0;
+}
+long long cbTokDayModelCw(int daysBack, int i) {
+    int d = dayAggIndex(daysBack);
+    return (d >= 0 && i >= 0 && i < g_modelCount) ? g_dayModel[d][i].cw : 0;
+}
+int cbTokDayModelReqs(int daysBack, int i) {
+    int d = dayAggIndex(daysBack);
+    return (d >= 0 && i >= 0 && i < g_modelCount) ? (int)g_dayModel[d][i].req : 0;
 }
 // the model table's row cap: p_agg's own DASH_MODEL_ROWS, so a front-end cannot
 // silently draw more rows than the Windows board reserves space for

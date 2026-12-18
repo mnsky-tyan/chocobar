@@ -64,7 +64,6 @@ extern long long cbTokAppCr(int i);
 extern long long cbTokAppCw(int i);
 extern int cbTokModelCount(void);
 extern const char *cbTokModelLabel(int i);
-extern const char *cbTokModelName(int i);
 extern long long cbTokModelSum(int i);
 extern int cbTokModelReqs(int i);
 extern int cbTokDayCount(void);
@@ -80,6 +79,12 @@ extern long long cbTokDayAppOut(int daysBack, int i);
 extern long long cbTokDayAppCr(int daysBack, int i);
 extern long long cbTokDayAppCw(int daysBack, int i);
 extern int cbTokDayAppReqs(int daysBack, int i);
+extern long long cbTokDayModelSum(int daysBack, int i);
+extern long long cbTokDayModelIn(int daysBack, int i);
+extern long long cbTokDayModelOut(int daysBack, int i);
+extern long long cbTokDayModelCr(int daysBack, int i);
+extern long long cbTokDayModelCw(int daysBack, int i);
+extern int cbTokDayModelReqs(int daysBack, int i);
 extern int cbCfgTokensEnabled(void);
 extern int cbCfgSubsRotateSec(void);
 extern const wchar_t *cbCfgIconColor(void);
@@ -93,7 +98,6 @@ extern const wchar_t *cbCfgYellow(void);
 #define DASH_GAP 12
 #define DASH_HM_WEEKS 26          // p_ui.c HM_WEEKS: fixed heatmap width in weeks
 #define DASH_MAX_DAYS 190         // p_agg.c's per-day window (about 27 weeks)
-#define DASH_DAY_DETAIL_ROWS 6    // p_ui.c ddRows cap
 // The board's minimum, CSS px: the PMinSize hint and dashFitToContent's floor
 // are the same number, so no fit ever requests a height the WM would constrain
 // back up against the hint the window itself declares.
@@ -216,16 +220,57 @@ static void card(Dash *d, cairo_t *cr, double x, double y, double w, double h,
     cairo_new_path(cr);
 }
 
-// the app dot: p_ui.c appDotColor's per-app palette, falling back to a dim card
-// blend for an app it does not name
+// the app dot: p_ui.c appDotColor's per-app palette for the harnesses it
+// names, and a stable colour of their own for every other app (see keyColor)
+static Rgb3 keyColor(const char *key);
+
 static Rgb3 appDotColor(const char *app, Dash *d) {
     if (!strcmp(app, "zcode")) return d->pinkDeep;
     if (!strcmp(app, "zai")) return d->yellow;
     if (!strcmp(app, "opencode")) return (Rgb3){ 0x7F / 255.0, 0xA8 / 255.0, 0xA0 / 255.0 };
     if (!strcmp(app, "mimo")) return (Rgb3){ 0xB7 / 255.0, 0x9C / 255.0, 0xE0 / 255.0 };
     if (!strcmp(app, "pi")) return (Rgb3){ 0x8F / 255.0, 0xA8 / 255.0, 0xD4 / 255.0 };
-    return (Rgb3){ (d->card.r + d->dim.r) / 2.0, (d->card.g + d->dim.g) / 2.0,
-                   (d->card.b + d->dim.b) / 2.0 };
+    return keyColor(app);
+}
+
+// hue/sat/lightness (0-360, 0-1, 0-1) -> RGB, the CSS hsl() definition
+static Rgb3 hslToRgb(double h, double s, double l) {
+    double c = (1 - fabs(2 * l - 1)) * s;
+    double hp = fmod(h, 360.0) / 60.0;
+    if (hp < 0) hp += 6.0;
+    double x = c * (1 - fabs(fmod(hp, 2.0) - 1));
+    double r = 0, g = 0, b = 0;
+    if (hp < 1) { r = c; g = x; }
+    else if (hp < 2) { r = x; g = c; }
+    else if (hp < 3) { g = c; b = x; }
+    else if (hp < 4) { g = x; b = c; }
+    else if (hp < 5) { r = x; b = c; }
+    else { r = c; b = x; }
+    double m = l - c / 2;
+    return (Rgb3){ r + m, g + m, b + m };
+}
+
+// A stable colour per row for everything the named table does not cover -
+// which on a real store is nearly every row: an app outside the five above,
+// and EVERY model (whose dot used to be its app's colour, grey for most
+// apps), all drew the same grey blend. The hue is a hash of the key, so a row
+// keeps its colour across scans, ranks and restarts and never depends on
+// what else is listed; the golden angle spreads nearby hash values apart,
+// and two more hash bits pick the lightness and the saturation, so two keys
+// that land near one hue still read as different inks. The key is
+// case-folded, so "GLM-5.3" and "glm-5.3" are one colour. Models hash their
+// LABEL, not their "app|model" key: the same model under two apps is one ink.
+static Rgb3 keyColor(const char *key) {
+    unsigned long long h = 1469598103934665603ull;
+    for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
+        unsigned char c = (*p >= 'A' && *p <= 'Z') ? (unsigned char)(*p - 'A' + 'a') : *p;
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    double hue = fmod((double)(h % 1000003ull) * 137.50776405, 360.0);
+    double sat = (h >> 40) & 1 ? 0.68 : 0.54;
+    double lig = 0.46 + 0.09 * (double)((h >> 41) % 3);
+    return hslToRgb(hue, sat, lig);
 }
 
 static void dot(cairo_t *cr, double cx, double cy, double d, Rgb3 c) {
@@ -235,13 +280,17 @@ static void dot(cairo_t *cr, double cx, double cy, double d, Rgb3 c) {
     cairo_new_path(cr);
 }
 
-// a horizontal gradient bar (p_ui.c dashTableRow's share bar): pink -> pinkDeep
-// at 35% over the card
-static void shareBar(cairo_t *cr, Dash *d, double x, double y, double w, double h) {
-    Rgb3 c1 = { (d->card.r + d->pink.r) / 2.0, (d->card.g + d->pink.g) / 2.0,
-                (d->card.b + d->pink.b) / 2.0 };
-    Rgb3 c2 = { (d->card.r + d->pinkDeep.r) / 2.0, (d->card.g + d->pinkDeep.g) / 2.0,
-                (d->card.b + d->pinkDeep.b) / 2.0 };
+// the share bar behind a row's label: a wash of the row's own colour that
+// grows with the share (p_ui.c dashTableRow's bar). p_ui.c blends pink and
+// pinkDeep into the card at 35%; the per-model inks are far more saturated
+// than the pinks, so a lighter wash keeps the dark label readable over any of
+// them (the 82% end the bar carried when this was written swallowed the label
+// under a saturated ink)
+static void shareBar(cairo_t *cr, Dash *d, double x, double y, double w, double h, Rgb3 c) {
+    Rgb3 c1 = { d->card.r + (c.r - d->card.r) * 0.24, d->card.g + (c.g - d->card.g) * 0.24,
+                d->card.b + (c.b - d->card.b) * 0.24 };
+    Rgb3 c2 = { d->card.r + (c.r - d->card.r) * 0.52, d->card.g + (c.g - d->card.g) * 0.52,
+                d->card.b + (c.b - d->card.b) * 0.52 };
     cairo_pattern_t *p = cairo_pattern_create_linear(x, y, x + w, y);
     cairo_pattern_add_color_stop_rgba(p, 0, c1.r, c1.g, c1.b, 1.0);
     cairo_pattern_add_color_stop_rgba(p, 1, c2.r, c2.g, c2.b, 1.0);
@@ -286,6 +335,7 @@ static void tableCols(int innerRight, int cacheR, int cacheW, const int *need, i
 typedef struct {
     long long in, out, cr, cw;
     int req;
+    long long sum;            // the masked total the row ranks and bars by
 } RowAgg;
 
 // fold one row's formatted values into need[] (max width per column)
@@ -319,7 +369,7 @@ static void tableRow(Dash *d, cairo_t *cr, double x0, double innerW, double y,
         double bw = share * innerW;
         if (bw < 3 * s) bw = 3 * s;
         double bh = rowH * 0.7;
-        shareBar(cr, d, x0 + 2, y + (rowH - bh) / 2.0, bw, bh);
+        shareBar(cr, d, x0 + 2, y + (rowH - bh) / 2.0, bw, bh, dotc);
     }
     dot(cr, x0 + 2, y + (rowH - 8 * s) / 2.0, 8 * s, dotc);
     setFont(d, cr, 11, 0);
@@ -523,31 +573,13 @@ static void paint(Dash *d) {
 
         double hmH = 7 * pitch - cgap;
         int hasSel = d->daySel >= 0 && d->daySel < days;
-        int ddAll = 0, ddRows = 0;
-        if (hasSel) {
-            // the selected day's apps: every row the detail could draw, then
-            // how many of them fit (p_ui.c ddRows/ddAll)
-            int napp = cbTokAppCount();
-            for (int i = 0; i < napp; i++) if (cbTokDayAppReqs(d->daySel, i) > 0) ddAll++;
-            ddRows = ddAll > DASH_DAY_DETAIL_ROWS ? DASH_DAY_DETAIL_ROWS : ddAll;
-        }
-        double ddFixed = (10 + 8 + 15 + 13) * S;
+        // the day detail is ONE line, the picked day's headline: its per-app
+        // and per-model rows are the two tables below, scoped to the day, so
+        // the detail is no longer a second copy of the APP table (it used to
+        // grow the card by up to six rows, straight down, every time a cell
+        // was picked)
+        double ddH = (10 + 8 + 15) * S;
         double secH = (10 + 11 + 8 + 13) * S + hmH + 2 * S + 10 * S;
-        if (hasSel) {
-            // the detail's height is fitted to the room the tables still leave,
-            // and the FIT GATE stays on the no-selection height: the detail
-            // expands the card only while the expansion fits, else it is
-            // clipped - a selection must never collapse the section (the hit
-            // rects would go stale and keep firing)
-            int tblReserve = (10 + 13 + 2 * 17 + 10) * S;
-            double room = vh - 24 * S - gap - tblReserve - y - secH;
-            int fitRows = (int)((room - ddFixed) / (17 * S));
-            if (fitRows < 0) fitRows = 0;
-            if (ddRows > fitRows) ddRows = fitRows;
-            if (ddRows <= 0) hasSel = 0;
-        }
-        double ddH = hasSel ? ddFixed + ddRows * 17 * S : 0;
-
         if (y + secH < vh - 26 * S) {
             if (hasSel && y + secH + ddH < vh - 26 * S) secH += ddH;
             else hasSel = 0;
@@ -633,7 +665,8 @@ static void paint(Dash *d) {
             text(cr, hx, hy + 8 * S, "Sun", d->dim, 1.0);
             text(cr, hx, hy + 5 * pitch + 8 * S, "Fri", d->dim, 1.0);
 
-            // day detail: the picked day's per-app rows
+            // day detail: the picked day's headline. The rows live in the two
+            // tables below, scoped to the day (see the tables' `scoped`)
             if (hasSel) {
                 double ddy = y + secH - 10 * S - ddH;
                 hairline(cr, padL + secPadX, padL + innerW - secPadX, ddy, d->divider, 0.55, 1);
@@ -656,137 +689,122 @@ static void paint(Dash *d) {
                              d2.tm_year + 1900);
                 setFont(d, cr, 11, 1);
                 text(cr, padL + secPadX, ddy + 10 * S, dtitle, d->fg, 1.0);
-                ddy += 15 * S;
-                // the selected day's per-app rows (g_dayApp on Windows), capped at
-                // the reserved count; each row is the same table row the app table
-                // draws, so the detail reads as part of the same board
-                RowAgg dayRows[128];
-                int dayAppN = 0;
-                int napp = cbTokAppCount();
-                for (int i = 0; i < napp && dayAppN < 128; i++) {
-                    int req = cbTokDayAppReqs(d->daySel, i);
-                    if (req <= 0) continue;         // nothing that day: no row
-                    dayRows[dayAppN].in = cbTokDayAppIn(d->daySel, i);
-                    dayRows[dayAppN].out = cbTokDayAppOut(d->daySel, i);
-                    dayRows[dayAppN].cr = cbTokDayAppCr(d->daySel, i);
-                    dayRows[dayAppN].cw = cbTokDayAppCw(d->daySel, i);
-                    dayRows[dayAppN].req = req;
-                    dayAppN++;
-                }
-                int shownRows = 0;
-                if (dayAppN > 0) {
-                    // the day's own columns: cache columns only while that day has
-                    // data in them (p_ui.c's per-day cacheR/cacheW)
-                    int dCacheR = 0, dCacheW = 0;
-                    for (int i = 0; i < dayAppN; i++) {
-                        if (dayRows[i].cr > 0) dCacheR = 1;
-                        if (dayRows[i].cw > 0) dCacheW = 1;
-                    }
-                    int xs[5] = { 0, 0, 0, 0, 0 };
-                    int need[5] = { 0, 0, 0, 0, 0 };
-                    for (int i = 0; i < dayAppN; i++) tableRowNeeds(d, cr, &dayRows[i], need);
-                    tableHeadNeeds(d, cr, need);
-                    tableCols((int)(padL + innerW - secPadX), dCacheR, dCacheW, need, xs);
-                    setFont(d, cr, 9, 0);
-                    tableHead(d, cr, padL + secPadX, ddy + 9 * S, xs, "APP");
-                    ddy += 13 * S;
-                    // the reserve holds the fitted rows: when the day has more
-                    // apps, the last slot carries an overflow line instead of a
-                    // silently dropped row (p_ui.c ddLimit)
-                    int ddLimit = dayAppN > ddRows ? ddRows - 1 : ddRows;
-                    int k = 0;
-                    for (int i = 0; i < napp && shownRows < ddLimit; i++) {
-                        int req = cbTokDayAppReqs(d->daySel, i);
-                        if (req <= 0) continue;
-                        tableRow(d, cr, padL + secPadX, innerW - 2 * secPadX, ddy,
-                                 17 * S, xs, cbTokAppName(i),
-                                 appDotColor(cbTokAppName(i), d), 0.0, &dayRows[k]);
-                        shownRows++;
-                        k++;
-                        ddy += 17 * S;
-                    }
-                    if (shownRows < dayAppN) {
-                        char more[48];
-                        snprintf(more, sizeof(more), "+%d more", dayAppN - shownRows);
-                        setFont(d, cr, 10, 0);
-                        text(cr, padL + secPadX + 2 + 14 * S, ddy + 10 * S, more,
-                             d->dim, 1.0);
-                    }
-                } else {
-                    setFont(d, cr, 10, 0);
-                    text(cr, padL + secPadX, ddy + 10 * S, "no usage recorded on this day",
-                         d->dim, 1.0);
-                }
             }
             y += secH + gap;
         }
     }
 
     // ---- the two tables, side by side: BY APP and BY MODEL
+    //
+    // A picked heatmap cell scopes BOTH tables to that day: the rows are that
+    // day's apps and models, ranked by that day's usage, and the "+N more
+    // models" line counts only the models that day used. Over all time the
+    // store legitimately holds 60+ distinct models and the overflow line is
+    // honest; on a day that used three of them it read "+60 more", which is
+    // what the user reported. The column heads carry the date while a day is
+    // picked, so the scope is visible without a label of its own.
     {
         double colW2 = (innerW - 10 * S) / 2.0;
         double secPad = 10 * S;
         double th2 = (9 + 4) * S;
         double rowH = 19 * S;
 
-        int appN = cbTokAppCount();
+        int scoped = d->daySel >= 0 && d->daySel < cbTokDayCount();
+        char dayTag[24] = "";
+        if (scoped) {
+            time_t dt = time(NULL) - (time_t)d->daySel * 86400;
+            struct tm d2;
+            localtime_r(&dt, &d2);
+            static const char *MONTHS[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+            char mon[8];
+            snprintf(mon, sizeof(mon), "%s", MONTHS[d2.tm_mon]);
+            for (char *q = mon; *q; q++) if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 32);
+            snprintf(dayTag, sizeof(dayTag), " \u00b7 %s %d", mon, d2.tm_mday);
+        }
+
+        // the apps in scope: every app all time, the apps that recorded that
+        // day when scoped. apps[k] is the k-th row in index order and appIdx[k]
+        // is the app it belongs to (the name and the dot colour)
+        int appAll = cbTokAppCount();
         RowAgg apps[128];
-        if (appN > 128) appN = 128;
-        for (int i = 0; i < appN; i++) {
-            apps[i].in = cbTokAppIn(i);
-            apps[i].out = cbTokAppOut(i);
-            apps[i].cr = cbTokAppCr(i);
-            apps[i].cw = cbTokAppCw(i);
-            apps[i].req = cbTokAppReqs(i);
+        int appIdx[128];
+        int appN = 0;
+        for (int i = 0; i < appAll && appN < 128; i++) {
+            if (scoped) {
+                if (cbTokDayAppReqs(d->daySel, i) <= 0) continue;   // nothing that day: no row
+                apps[appN].in = cbTokDayAppIn(d->daySel, i);
+                apps[appN].out = cbTokDayAppOut(d->daySel, i);
+                apps[appN].cr = cbTokDayAppCr(d->daySel, i);
+                apps[appN].cw = cbTokDayAppCw(d->daySel, i);
+                apps[appN].req = cbTokDayAppReqs(d->daySel, i);
+                apps[appN].sum = cbTokDayAppSum(d->daySel, i);
+            } else {
+                apps[appN].in = cbTokAppIn(i);
+                apps[appN].out = cbTokAppOut(i);
+                apps[appN].cr = cbTokAppCr(i);
+                apps[appN].cw = cbTokAppCw(i);
+                apps[appN].req = cbTokAppReqs(i);
+                apps[appN].sum = cbTokAppSum(i);
+            }
+            appIdx[appN] = i;
+            appN++;
         }
         int appOrder[128];
         for (int i = 0; i < appN; i++) appOrder[i] = i;
         for (int i = 1; i < appN; i++) {
             int v = appOrder[i], j = i - 1;
-            // the rank follows the MASKED total (cbTokAppSum), the same number
-            // the cards show - the model table below already does this via
-            // cbTokModelSum; the columns stay raw
-            long long vt = cbTokAppSum(v);
+            // the rank follows the MASKED total (the row's sum), the same number
+            // the cards show - for the scope in force (the day, or all time);
+            // the columns stay raw
+            long long vt = apps[v].sum;
             while (j >= 0) {
-                int u = appOrder[j];
-                long long ut = cbTokAppSum(u);
-                if (ut >= vt) break;
+                if (apps[appOrder[j]].sum >= vt) break;
                 appOrder[j + 1] = appOrder[j];
                 j--;
             }
             appOrder[j + 1] = v;
         }
 
-        int mdlAll = cbTokModelCount();
+        // the models in scope, same shape; models[k] is the k-th row in index
+        // order and modelLabels[k] its display name
+        int mdlAll = 0;
         RowAgg models[128];
         char modelLabels[128][64];
-        if (mdlAll > 128) mdlAll = 128;
+        for (int i = 0; i < cbTokModelCount() && mdlAll < 128; i++) {
+            if (scoped) {
+                if (cbTokDayModelReqs(d->daySel, i) <= 0) continue;
+                models[mdlAll].in = cbTokDayModelIn(d->daySel, i);
+                models[mdlAll].out = cbTokDayModelOut(d->daySel, i);
+                models[mdlAll].cr = cbTokDayModelCr(d->daySel, i);
+                models[mdlAll].cw = cbTokDayModelCw(d->daySel, i);
+                models[mdlAll].req = cbTokDayModelReqs(d->daySel, i);
+                models[mdlAll].sum = cbTokDayModelSum(d->daySel, i);
+            } else {
+                models[mdlAll].in = cbTokModelIn(i);
+                models[mdlAll].out = cbTokModelOut(i);
+                models[mdlAll].cr = cbTokModelCr(i);
+                models[mdlAll].cw = cbTokModelCw(i);
+                models[mdlAll].req = cbTokModelReqs(i);
+                models[mdlAll].sum = cbTokModelSum(i);
+            }
+            snprintf(modelLabels[mdlAll], 64, "%s", cbTokModelLabel(i));
+            mdlAll++;
+        }
         // the cap the WINDOWS board applies: p_agg's own DASH_MODEL_ROWS through
         // the accessor it publishes for this, so both boards show the same rows
         // for the same store. The remainder is the "+N more models" line.
         int mdlN = cbTokModelRowCap();
         if (mdlN > mdlAll) mdlN = mdlAll;
-        // the same INPUT / OUTPUT / CACHE R / CACHE W / CALLS columns the app
-        // table shows: both tables read the same record shape, so the board
-        // cannot tell two different stories about one token record
-        for (int i = 0; i < mdlAll; i++) {
-            models[i].in = cbTokModelIn(i);
-            models[i].out = cbTokModelOut(i);
-            models[i].cr = cbTokModelCr(i);
-            models[i].cw = cbTokModelCw(i);
-            models[i].req = cbTokModelReqs(i);
-            snprintf(modelLabels[i], 64, "%s", cbTokModelLabel(i));
-        }
-        int mdlOrder[128];
         // sort the full set, cap only the displayed rows: every slot the sort
         // touches must be defined, exactly as p_ui.c does
+        int mdlOrder[128];
         for (int i = 0; i < mdlAll; i++) mdlOrder[i] = i;
         for (int i = 1; i < mdlAll; i++) {
             int v = mdlOrder[i], j = i - 1;
-            long long vt = cbTokModelSum(v);
+            long long vt = models[v].sum;
             while (j >= 0) {
-                int u = mdlOrder[j];
-                if (cbTokModelSum(u) >= vt) break;
+                if (models[mdlOrder[j]].sum >= vt) break;
                 mdlOrder[j + 1] = mdlOrder[j];
                 j--;
             }
@@ -848,14 +866,14 @@ static void paint(Dash *d) {
                           side == 0 ? appCacheW : mdlCacheW, need, xs);
                 double ry = y + secPad;
                 setFont(d, cr, 9, 0);
-                tableHead(d, cr, sx + 12 * S, ry + 9 * S, xs, side == 0 ? "APP" : "MODEL");
+                char head[24];
+                snprintf(head, sizeof(head), "%s%s", side == 0 ? "APP" : "MODEL", dayTag);
+                tableHead(d, cr, sx + 12 * S, ry + 9 * S, xs, head);
                 ry += th2;
                 if (side == 0) {
                     long long maxAll = 1;
-                    for (int i = 0; i < appN; i++) {
-                        long long s2 = cbTokAppSum(i);
-                        if (s2 > maxAll) maxAll = s2;
-                    }
+                    for (int i = 0; i < appN; i++)
+                        if (apps[i].sum > maxAll) maxAll = apps[i].sum;
                     int appRows = appN < rows ? appN : rows;
                     for (int i = 0; i < appRows; i++) {
                         int ai = appOrder[i];
@@ -865,46 +883,45 @@ static void paint(Dash *d) {
                             cairo_fill(cr);
                             cairo_new_path(cr);
                         }
-                        long long s2 = cbTokAppSum(ai);
+                        Rgb3 dotc = appDotColor(cbTokAppName(appIdx[ai]), d);
                         tableRow(d, cr, sx + 12 * S, inner, ry, rowH, xs,
-                                 cbTokAppName(ai), appDotColor(cbTokAppName(ai), d),
-                                 (double)s2 / (double)maxAll, &apps[ai]);
+                                 cbTokAppName(appIdx[ai]), dotc,
+                                 (double)apps[ai].sum / (double)maxAll, &apps[ai]);
                         ry += rowH;
                     }
                     if (appN == 0 && rows > 0) {
                         setFont(d, cr, 11, 0);
-                        text(cr, sx + 12 * S, ry + 13 * S, "No usage recorded yet.",
+                        text(cr, sx + 12 * S, ry + 13 * S,
+                             scoped ? "No usage recorded that day." : "No usage recorded yet.",
                              d->dim, 1.0);
                     }
                 } else {
                     long long maxAll = 1;
-                    for (int i = 0; i < mdlN; i++) {
-                        long long s2 = cbTokModelSum(mdlOrder[i]);
-                        if (s2 > maxAll) maxAll = s2;
-                    }
+                    for (int i = 0; i < mdlN; i++)
+                        if (models[mdlOrder[i]].sum > maxAll) maxAll = models[mdlOrder[i]].sum;
                     int mdlRows = mdlN < rows ? mdlN : rows;
                     for (int i = 0; i < mdlRows; i++) {
                         int mi = mdlOrder[i];
-                        // dot = the owning app's color, keyed on the raw
-                        // "app|model" name (p_ui.c strips the |model half
-                        // and runs appDotColor on it)
-                        char mk[64];
-                        snprintf(mk, sizeof(mk), "%s", cbTokModelName(mi));
-                        char *bar = strchr(mk, '|');
-                        if (bar) *bar = 0;
                         if (i & 1) {
                             cairo_set_source_rgba(cr, d->zebra.r, d->zebra.g, d->zebra.b, 1.0);
                             cairo_rectangle(cr, sx + 1, ry, colW2 - 2, rowH);
                             cairo_fill(cr);
                             cairo_new_path(cr);
                         }
-                        long long s2 = cbTokModelSum(mi);
+                        // dot and bar in the model's own colour (keyColor): one
+                        // ink per model, whatever app ran it
+                        Rgb3 dotc = keyColor(modelLabels[mi]);
                         tableRow(d, cr, sx + 12 * S, inner, ry, rowH, xs,
-                                 modelLabels[mi], appDotColor(mk, d), (double)s2 / (double)maxAll,
-                                 &models[mi]);
+                                 modelLabels[mi], dotc,
+                                 (double)models[mi].sum / (double)maxAll, &models[mi]);
                         ry += rowH;
                     }
-                    if (mdlAll > mdlRows) {
+                    if (mdlAll == 0 && rows > 0) {
+                        setFont(d, cr, 11, 0);
+                        text(cr, sx + 12 * S, ry + 13 * S,
+                             scoped ? "No model recorded that day." : "No model data.",
+                             d->dim, 1.0);
+                    } else if (mdlAll > mdlRows) {
                         char more[48];
                         snprintf(more, sizeof(more), "+%d more models", mdlAll - mdlRows);
                         setFont(d, cr, 10, 0);
@@ -1192,6 +1209,15 @@ Window dashOpen(Display *dpy, int screen, Visual *visual, Colormap cmap, int dep
     // because resizing after the board is on screen reads as "bolted together"
     // (the top appears, then the lower part lags in). X keeps the same ordering.
     paintAndFit(d);
+    // Centre on the height the board actually HAS now. The first centre above
+    // ran on the CONFIG height, and the fit then keeps the top edge and only
+    // changes the height - so a board shorter than the config hung above the
+    // screen's middle and a longer one grew straight down from it (the user's
+    // "grows downwards instead of sitting in the middle"). Centring again on
+    // the fitted height, still before the map, puts the middle of the board on
+    // the middle of the head; the fit itself never re-centres (a dragged board
+    // stays where it was dropped across every repaint).
+    boardCenterOnHead(dpy, screen, d->w, d->h, &d->x, &d->y);
     XMoveResizeWindow(dpy, d->win, d->x, d->y, (unsigned)d->w, (unsigned)d->h);
     // Plain map: the stacking is the window manager's now. A newly mapped
     // window lands above the current stack (KWin), and the focus take below
