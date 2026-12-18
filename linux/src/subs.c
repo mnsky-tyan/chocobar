@@ -783,6 +783,14 @@ Window subsOpen(Display *dpy, int screen, Visual *visual, Colormap cmap, int dep
 
     // paint, fit, then map (p_ui.c paints while hidden so the board appears once)
     paintAndFit(d);
+    // Centre on the height the board actually HAS now. The first centre above
+    // ran on the CONFIG height and the fit keeps the top edge, so a board with
+    // fewer panels than the config height hung above the screen's middle and
+    // one with more grew straight down from it (the user's "grows downwards
+    // instead of sitting in the middle"). Still before the map, so the board
+    // appears once, in the middle; the fit itself never re-centres (a dragged
+    // board stays where it was dropped across every fetch repaint).
+    boardCenterOnHead(dpy, screen, d->w, d->h, &d->x, &d->y);
     XMoveResizeWindow(dpy, d->win, d->x, d->y, (unsigned)d->w, (unsigned)d->h);
     // Plain map: the stacking is the window manager's now. A newly mapped
     // window lands above the current stack (KWin), and the focus take below

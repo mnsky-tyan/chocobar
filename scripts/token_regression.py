@@ -666,6 +666,116 @@ def main():
                 raise AssertionError(f"defaults were lost when keys were omitted: {text}")
             return [line for line in text.splitlines() if line.strip()]
         check("omitted config keys keep their built-in defaults", omitted_keys_keep_defaults)
+
+        # A store whose usage rows carry no model names it only in a setting-change
+        # notice inside ANOTHER row (Antigravity's brain transcripts):
+        #   The user changed setting `Model Selection` from None to Gemini 4 Hydrogen (Low).
+        # The model in effect for a row is the newest notice above it in the file,
+        # the effort qualifier is dropped (one model stays one row whatever effort
+        # it ran at), and the default setting name is Antigravity's - the first
+        # config names none. Before this the rows landed on no model at all (the
+        # all-time table credited them elsewhere or dropped them).
+        def model_notice(name, setting=None):
+            profile = root / name
+            (profile / ".wizbar").mkdir(parents=True)
+            brain = profile / "brain" / "b1" / ".system_generated" / "logs"
+            brain.mkdir(parents=True)
+            now = int(time.time())
+
+            def iso(seconds_back):
+                return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - seconds_back)) + "Z"
+
+            notice = ("<USER_REQUEST>\ndo it\n</USER_REQUEST>\n<USER_SETTINGS_CHANGE>\n"
+                      "The user changed setting `Model Selection` from None to Gemini 4 Hydrogen (Low). "
+                      "No need to comment on this change.\n</USER_SETTINGS_CHANGE>")
+            switch = notice.replace("from None to Gemini 4 Hydrogen (Low)",
+                                    "from Gemini 4 Hydrogen (Low) to Gemini 3 Pro (High)")
+            rows = [
+                {"type": "USER_INPUT", "created_at": iso(9000), "content": notice},
+                {"type": "PLANNER_RESPONSE", "created_at": iso(8000), "input_tokens": 1000,
+                 "output_tokens": 100, "cache_read_tokens": 50},
+                {"type": "PLANNER_RESPONSE", "created_at": iso(7000), "input_tokens": 2000,
+                 "output_tokens": 200, "cache_read_tokens": 0},
+                {"type": "USER_INPUT", "created_at": iso(6000), "content": switch},
+                {"type": "PLANNER_RESPONSE", "created_at": iso(5000), "input_tokens": 4000,
+                 "output_tokens": 400, "cache_read_tokens": 0},
+            ]
+            (brain / "transcript.jsonl").write_text(
+                "".join(dump(r) + "\n" for r in rows), encoding="utf-8")
+            source = {"app": "antigravity", "path": windows_path(profile / "brain"), "enabled": True,
+                      "recursive": True, "record": "PLANNER_RESPONSE", "timestampFormat": "iso",
+                      "fields": {"input": "input_tokens", "output": "output_tokens",
+                                 "cacheRead": "cache_read_tokens", "timestamp": "created_at"}}
+            if setting is not None:
+                source["modelSetting"] = setting
+            config = {"tokens": {"enabled": True, "sources": [source]}, "subs": {"enabled": False},
+                      "general": {"autoStart": False, "checkUpdates": False, "debug": False}}
+            (profile / ".wizbar" / "config.json").write_text(dump(config), encoding="utf-8")
+            return profile
+
+        def model_notice_default():
+            profile = model_notice("model-notice")
+            scans = verify(run_child(exe, profile), [(7750, 3, 2, 1, False), (7750, 3, 2, 1, True)])
+            # the KEY is the case-folded "app|model" form (case-insensitive
+            # grouping); the display label keeps the first-seen casing
+            wanted = "antigravity|gemini 4 hydrogen=3350;antigravity|gemini 3 pro=4400"
+            for i, scan in enumerate(scans):
+                if scan["names"] != wanted:
+                    raise AssertionError(f"scan {i}: expected {wanted}, got {scan['names']!r}")
+            return scans
+        check("a setting-change notice names the model for rows without one (default setting)",
+              model_notice_default)
+
+        # an explicit "modelSetting": "" reads no notice: the rows count for the
+        # app and the total, and land on no model (the pre-fix shape)
+        def model_notice_off():
+            profile = model_notice("model-notice-off", setting="")
+            scans = run_child(exe, profile)
+            for i, scan in enumerate(scans):
+                observed = tuple(scan[k] for k in ("total", "app_total", "model_total", "calls", "models", "apps"))
+                if observed != (7750, 7750, 0, 3, 0, 1):
+                    raise AssertionError(f"scan {i}: expected (7750, 7750, 0, 3, 0, 1), got {observed}")
+            return scans
+        check("an empty modelSetting reads no notice", model_notice_off)
+
+        # fileName: a recursive walk reads ONLY the files with that base name.
+        # Antigravity keeps every brain transcript four times (transcript.jsonl,
+        # transcript_full.jsonl and two chunk directories); the unfiltered walk
+        # counted each response four times, and a config that asked for
+        # "fileName": "transcript.jsonl" was silently ignored. Here usage.jsonl
+        # has a same-content sibling and a nested copy plus an unrelated file.
+        def file_name_filter():
+            profile = fixture(root, "file-name")
+            sessions = profile / "sessions"
+            body = (sessions / "usage.jsonl").read_text(encoding="utf-8")
+            (sessions / "usage-full.jsonl").write_text(body, encoding="utf-8")
+            (sessions / "chunks").mkdir()
+            (sessions / "chunks" / "usage.jsonl").write_text(body, encoding="utf-8")
+            (sessions / "chunks" / "other.jsonl").write_text(body, encoding="utf-8")
+            path = profile / ".wizbar" / "config.json"
+            config = json.loads(path.read_text(encoding="utf-8"))
+            config["tokens"]["sources"][0]["fileName"] = "usage.jsonl"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            return verify(run_child(exe, profile), [(530, 4, 2, 1, False), (530, 4, 2, 1, True)])
+        check("fileName reads one copy of a store however deep the walk goes", file_name_filter)
+
+        # and a source spelled as one FILE reads exactly that file: its parent
+        # may hold other .jsonl files of its own (magpie's directory keeps two
+        # signed-lane logs beside usage.jsonl) which are not this store
+        def file_spelled_source():
+            profile = fixture(root, "file-spelled")
+            filed = profile / "filed"
+            filed.mkdir()
+            body = (profile / "sessions" / "usage.jsonl").read_text(encoding="utf-8")
+            (filed / "usage.jsonl").write_text(body, encoding="utf-8")
+            (filed / "signed-lane.jsonl").write_text(body, encoding="utf-8")
+            (filed / "signed-wire.jsonl").write_text(body, encoding="utf-8")
+            path = profile / ".wizbar" / "config.json"
+            config = json.loads(path.read_text(encoding="utf-8"))
+            config["tokens"]["sources"][0]["path"] = windows_path(filed / "usage.jsonl")
+            path.write_text(json.dumps(config), encoding="utf-8")
+            return verify(run_child(exe, profile), [(265, 2, 2, 1, False), (265, 2, 2, 1, True)])
+        check("a file-spelled source reads only that file, not its siblings", file_spelled_source)
     print(f"{total - len(failures)}/{total} executable token cases passed")
     return 1 if failures else 0
 

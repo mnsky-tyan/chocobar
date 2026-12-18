@@ -61,6 +61,9 @@ typedef struct {
     long long mtimeMs;
     long long chars;   // transcript text counted so far; TOK_CHARS_NONE = never
     char real[80];     // comma-joined providers that DID report usage here
+    char model[48];    // the modelSetting notice in effect at the cursor (see
+                       // tokModelNotice); empty when the source names none or
+                       // no notice has been read yet
 } TokCursor;
 static TokCursor g_tokCursor[TOK_MAX_FILES];
 static int g_tokCursorN = 0;
@@ -394,7 +397,9 @@ typedef struct {
 // tokParseLine can gate a multi-shape store to one record type before any
 // field search runs (codex: token_usage_record rows only - the cumulative
 // token_count lines in the same file must never count).
-typedef struct { char k[6][32]; int len[6]; int tsIso; const char *provList, *exclList; char rec[66]; int recLen; } TokKeys;
+typedef struct { char k[6][32]; int len[6]; int tsIso; const char *provList, *exclList; char rec[66]; int recLen;
+                   const char *modelSet; int modelSetLen;
+                   const wchar_t *fileName; } TokKeys;   // fileName: the only base name a walk admits (NULL = every .jsonl)
 
 // TokKeys is a pre-wrapped COPY of TokSource's field names, so the two layouts
 // are coupled: a key is the source name in quotes plus a colon ("name":), and
@@ -455,6 +460,72 @@ static void tokKeysBuild(const TokSource *s, TokKeys *tk) {
         // field's data
         tk->recLen = sprintf(tk->rec, "%s", s->record);
     }
+    tk->modelSet = s->modelSetting[0] ? s->modelSetting : NULL;
+    tk->modelSetLen = tk->modelSet ? (int)strlen(tk->modelSet) : 0;
+    tk->fileName = (s->fileName && *s->fileName) ? s->fileName : NULL;
+}
+
+// A source whose records carry no model of their own names the SETTING whose
+// changes announce it (tokens.sources[].modelSetting). Antigravity's brain
+// transcripts are the store this exists for: every PLANNER_RESPONSE row has
+// its usage and no model, and the selection reaches the file only as a notice
+// inside the USER_INPUT row that follows a change -
+//   The user changed setting `Model Selection` from None to Gemini 4 Hydrogen (Low).
+// - so the model in effect for a row is the newest notice ABOVE it in the same
+// file. The notice sits inside a JSON string (its newlines are the two bytes
+// \n), which is why this is a byte scan and not another field key.
+//
+// Returns 1 and copies the new selection into out when the line carries a
+// change of that setting. The sentence ends at a period followed by a space,
+// an escape or the string's end, so a version number inside the name
+// ("Gemini 2.5 Pro") survives; the effort qualifier Antigravity appends in
+// parentheses - (Low), (XHigh) - is dropped, so one model stays one row
+// whatever effort it ran at, while any other bracketed text is part of the name.
+static int tokModelNotice(const char *ln, int len, const TokKeys *tk, char *out, int cap) {
+    if (!tk->modelSet) return 0;
+    static const char a[] = "changed setting `";
+    static const char b[] = "` from ";
+    static const char c[] = " to ";
+    static const char *efforts[] = { "minimal", "low", "medium", "high", "xhigh", "max" };
+    const char *e = ln + len;
+    int sl = tk->modelSetLen;
+    for (const char *p = ln; p + (int)sizeof(a) - 1 + sl + (int)sizeof(b) - 1 <= e; p++) {
+        if (memcmp(p, a, sizeof(a) - 1) != 0) continue;
+        const char *n = p + sizeof(a) - 1;
+        if (memcmp(n, tk->modelSet, (size_t)sl) != 0 || memcmp(n + sl, b, sizeof(b) - 1) != 0) continue;
+        const char *from = n + sl + sizeof(b) - 1;
+        // the OLD value runs to the first " to " after it
+        const char *q = from;
+        for (; q + (int)sizeof(c) - 1 <= e; q++)
+            if (memcmp(q, c, sizeof(c) - 1) == 0) break;
+        if (q + (int)sizeof(c) - 1 > e) return 0;
+        const char *v = q + sizeof(c) - 1;   // the NEW value starts here
+        const char *ve = v;
+        while (ve < e && ve - v < 48) {
+            if (*ve == '"' || *ve == '\\' || *ve == '<') break;
+            if (*ve == '.' && (ve + 1 >= e || ve[1] == ' ' || ve[1] == '\\' ||
+                               ve[1] == '"' || ve[1] == '<')) break;
+            ve++;
+        }
+        if (ve <= v) return 0;
+        const char *cut = ve;   // the name's end, before any (effort) qualifier
+        if (cut - v > 3 && cut[-1] == ')') {
+            const char *ob = cut - 1;
+            while (ob > v && *ob != '(') ob--;
+            if (ob - 1 > v && ob[-1] == ' ') {
+                int wl = (int)(cut - 1 - (ob + 1)), isEffort = 0;
+                for (int i = 0; i < (int)(sizeof(efforts) / sizeof(efforts[0])); i++)
+                    if ((int)strlen(efforts[i]) == wl && tokNIeq(ob + 1, efforts[i], wl)) isEffort = 1;
+                if (isEffort) cut = ob - 1;
+            }
+        }
+        int n2 = (int)(cut - v);
+        if (n2 >= cap) n2 = cap - 1;
+        memcpy(out, v, (size_t)n2);
+        out[n2] = 0;
+        return 1;
+    }
+    return 0;
 }
 
 // ISO-8601 to epoch ms, for a source whose timestamp is a string. The shape
@@ -741,6 +812,12 @@ static long long tokScanFile(const wchar_t *path, long long from, const char *ap
     long long chars = (from > 0 && cur && cur->chars > 0) ? cur->chars : 0;
     char real[80] = "";                  // providers here that DID report
     if (from > 0 && cur && cur->real[0]) lstrcpynA(real, cur->real, 80);
+    // the model a modelSetting source last announced, carried in the cursor
+    // exactly like `real`: an appended read resumes with the selection that
+    // was in effect where the cursor stopped, and a re-read from byte zero
+    // rebuilds it from the file's own notices
+    char curModel[48] = "";
+    if (from > 0 && cur && tk->modelSet && cur->model[0]) lstrcpynA(curModel, cur->model, 48);
     int realSeen = (int)strlen(real);
     int readErr = 0;
     for (;;) {
@@ -785,6 +862,14 @@ static long long tokScanFile(const wchar_t *path, long long from, const char *ap
                 int lineChars = estimating ? tokTextLen(p, len, &replyChars) : 0;
                 TokRec r;
                 int parsed = tokParseLine(p, len, tk, &r);
+                // a settings notice rides a non-record line (USER_INPUT), so it
+                // is read on EVERY line, before the record gate can skip the
+                // row that carries it
+                tokModelNotice(p, len, tk, curModel, (int)sizeof(curModel));
+                // the row's model: its own field when it has one, else the
+                // selection in effect at this point of the file
+                const char *rmodel = r.modelLen > 0 ? r.model : curModel;
+                int rmlen = r.modelLen > 0 ? r.modelLen : (int)strlen(curModel);
                 int have = parsed && r.ts > g_cacheMaxTs;
                 // A LEDGER's all-zero rows are CALLS the seed boundary would
                 // eat: the boundary exists so the live scan does not re-add
@@ -849,7 +934,7 @@ static long long tokScanFile(const wchar_t *path, long long from, const char *ap
                         // and this runs on the scan worker (the drain applies them)
                         if (stage) {
                             tokPendPush(appName, (int)strlen(appName), r.ts, fld[0], fld[1], fld[2], fld[3],
-                                        r.model, r.modelLen, 0, tmask);
+                                        rmodel, rmlen, 0, tmask);
                             g_tokAllLive += (tmask & 1 ? fld[0] : 0) + (tmask & 2 ? fld[1] : 0)
                                           + (tmask & 4 ? fld[2] : 0) + (tmask & 8 ? fld[3] : 0);
                         }
@@ -869,7 +954,7 @@ static long long tokScanFile(const wchar_t *path, long long from, const char *ap
                         // session stores that need the estimator must not lose it.
                         if (stage)
                             tokPendPush(appName, (int)strlen(appName), r.ts,
-                                        0, 0, 0, 0, r.model, r.modelLen, 0, tmask);
+                                        0, 0, 0, 0, rmodel, rmlen, 0, tmask);
                     } else if (estimating) {
                         // No usage at all. Estimate it unless this route reports
                         // elsewhere in the file, in which case the turn was aborted
@@ -889,7 +974,7 @@ static long long tokScanFile(const wchar_t *path, long long from, const char *ap
                                                         cfg->tokEstOut, &oout);
                             if (pin > 0 && stage) {
                                 tokPendPush(appName, (int)strlen(appName), r.ts,
-                                            pin, oout, 0, 0, r.model, r.modelLen, 1, tmask);
+                                            pin, oout, 0, 0, rmodel, rmlen, 1, tmask);
                                 g_tokAllLive += (tmask & 1 ? pin : 0) + (tmask & 2 ? oout : 0);
                             }
                         }
@@ -924,6 +1009,7 @@ static long long tokScanFile(const wchar_t *path, long long from, const char *ap
     // persist what the estimator learned about this file, so an appended read
     // next rescan continues the count and keeps the same answer
     if (estimating && cur) { cur->chars = chars; lstrcpynA(cur->real, real, 80); }
+    if (tk->modelSet && cur) lstrcpynA(cur->model, curModel, (int)sizeof(cur->model));
     HeapFree(GetProcessHeap(), 0, buf);
     return start + consumed;
 }
@@ -1019,6 +1105,12 @@ static void tokCursorLoad(const Config *cfg) {
                     jstrCopyA(c->real, (int)sizeof(c->real), raw, t,
                               jobjGet(raw, t, k + 1, "real"), "");
                     int rl = tokJsonUnesc(c->real, (int)strlen(c->real)); c->real[rl] = 0;
+                    // absent in a cursor written before modelSetting existed:
+                    // reads back as no selection yet, and the next full re-read
+                    // (every bar start) rebuilds it from the file's notices
+                    jstrCopyA(c->model, (int)sizeof(c->model), raw, t,
+                              jobjGet(raw, t, k + 1, "model"), "");
+                    int ml = tokJsonUnesc(c->model, (int)strlen(c->model)); c->model[ml] = 0;
                 }
             }
             k += 1 + jtokSpan(t, k + 1);
@@ -1041,17 +1133,18 @@ static void tokCursorSave(void) {
     HANDLE h = CreateFileW(g_tokCursorPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
-    char line[1344]; // escaped path + escaped real + three %lld + format overhead
+    char line[1536]; // escaped path + escaped real + escaped model + three %lld + format overhead
     DWORD wrote = 0;
     WriteFile(h, "{\n", 2, &wrote, NULL);
     for (int i = 0; i < g_tokCursorN; i++) {
-        char escP[1040], escR[160]; // 2x a full path / real list, plus NUL
+        char escP[1040], escR[160], escM[96]; // 2x a full path / real list / model, plus NUL
         if (tokJsonEsc(escP, (int)sizeof(escP), g_tokCursor[i].path) < 0) continue;
         if (tokJsonEsc(escR, (int)sizeof(escR), g_tokCursor[i].real) < 0) continue;
+        if (tokJsonEsc(escM, (int)sizeof(escM), g_tokCursor[i].model) < 0) continue;
         int n = snprintf(line, sizeof(line),
-                         "  \"%s\": {\"size\": %lld, \"mtime\": %lld, \"chars\": %lld, \"real\": \"%s\"}%s\n",
+                         "  \"%s\": {\"size\": %lld, \"mtime\": %lld, \"chars\": %lld, \"real\": \"%s\", \"model\": \"%s\"}%s\n",
                          escP, g_tokCursor[i].size, g_tokCursor[i].mtimeMs,
-                         g_tokCursor[i].chars, escR,
+                         g_tokCursor[i].chars, escR, escM,
                          i + 1 < g_tokCursorN ? "," : "");
         // snprintf returns the length the output WOULD have had: positive and
         // larger than the buffer exactly on truncation, so clamp to what was
@@ -1130,6 +1223,11 @@ static void tokScanDir(const wchar_t *dir, int recursive, const char *appName,
         }
         int nl = lstrlenW(fd.cFileName);
         if (nl < 6 || lstrcmpiW(fd.cFileName + nl - 6, L".jsonl") != 0) continue;
+        // a source that names one file of a store reads only that file, however
+        // deep the walk goes: Antigravity's brain keeps each transcript four
+        // times (transcript, transcript_full and two chunk directories), and an
+        // unfiltered walk counted every response four times
+        if (tk->fileName && lstrcmpiW(fd.cFileName, tk->fileName) != 0) continue;
         wchar_t full[MAX_PATH];
         swprintf(full, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName);
         // mtime+size come straight from the directory enumeration: a separate
@@ -1234,6 +1332,7 @@ long long tokLiveScan(const Config *cfg) {
             g_tokCursor[i].size = g_tokCursor[i].mtimeMs = 0;
             g_tokCursor[i].chars = TOK_CHARS_NONE;
             g_tokCursor[i].real[0] = 0;
+            g_tokCursor[i].model[0] = 0;
         }
         if (g_tokCursorN) g_tokCursorDirty = 1;
     }
@@ -1257,9 +1356,9 @@ long long tokLiveScan(const Config *cfg) {
         // gateway's request log) has no directory to enumerate. The walk only
         // ever enumerated directories, so such a source was silently empty - the
         // store looked configured and contributed nothing. For a file, walk its
-        // PARENT with recursive off: the .jsonl filter then admits exactly that
-        // file, and its cursor key, resume offset and warm-skip are the ordinary
-        // per-file ones, so nothing about the cursor rules forks.
+        // PARENT with recursive off and admit only that base name: the parent
+        // may hold other .jsonl files of its own (magpie's directory keeps two
+        // signed-lane logs beside usage.jsonl), which are not this store.
         wchar_t parent[MAX_PATH];
         int isFile = 0;
         {
@@ -1274,6 +1373,7 @@ long long tokLiveScan(const Config *cfg) {
                     if (slash && slash != parent) {
                         *slash = 0;
                         isFile = 1;
+                        tk.fileName = slash + 1;
                     }
                 }
             }

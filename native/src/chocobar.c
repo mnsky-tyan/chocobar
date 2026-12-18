@@ -86,6 +86,12 @@ typedef struct {
     char app[20];           // aggregate key ("pi", "zai", anything); 19 chars is what
                             // g_appName and the appFilter/labels tables hold
     wchar_t *sessionsDir;   // ~ prefixed = profile relative, else absolute/UNC
+    wchar_t *fileName;      // fileName: in a recursive walk, read ONLY the files
+                            // with this base name (Antigravity keeps every brain
+                            // transcript four times: transcript.jsonl,
+                            // transcript_full.jsonl and two chunk directories -
+                            // one of them is the store, the rest are copies).
+                            // NULL/empty = every .jsonl the walk meets
     int recursive;          // descend into per-project subdirectories
     char kIn[24], kOut[24], kCr[24], kCw[24], kTs[24], kModel[24];
     int tsIso;              // timestampFormat: "iso" - the ts value is a string
@@ -114,6 +120,11 @@ typedef struct {
                             // of). Set per source: a gateway store spelled as a
                             // directory and one spelled as a single file are the
                             // same kind of store.
+    char modelSetting[48];  // modelSetting: the name of the setting whose change
+                            // notices announce the model in effect, for a store
+                            // whose records carry no model of their own (see
+                            // tokModelNotice). Defaults to Antigravity's
+                            // "Model Selection"; "" = never read a notice.
 } TokSource;
 
 // the longest provider/route name the matcher accepts, on BOTH sides: the
@@ -824,7 +835,10 @@ static void freeConfig(Config *c) {
         wideFree(&sp->clientSecret);
         genFree(sp);
     }
-    for (int i = 0; i < c->tokSrcCount; i++) wideFree(&c->tokSrc[i].sessionsDir);
+    for (int i = 0; i < c->tokSrcCount; i++) {
+        wideFree(&c->tokSrc[i].sessionsDir);
+        wideFree(&c->tokSrc[i].fileName);
+    }
     c->tokSrcCount = 0;
     for (int i = 0; i < c->iconCount; i++) {
         wideFree(&c->icons[i].name); wideFree(&c->icons[i].d);
@@ -945,6 +959,22 @@ static int tokSourceFinish(TokSource *ts, const char *js, jsmntok_t *t, int obj)
         if (rk >= 0 && t[rk].type == JSMN_STRING) {
             int rl = jsmnStrCopy(js, &t[rk], ts->record, sizeof(ts->record));
             if (rl <= 0) ts->record[0] = 0;
+        }
+    }
+    // modelSetting: the setting whose change notices name the model. The
+    // matcher anchors on the notice's own wording ("changed setting `<name>`"),
+    // so the value is stored bare, like `record`. Antigravity's brain writes no
+    // model field on its usage rows and names the model only in this notice, so
+    // the default is its setting name; any other transcript that carries no such
+    // notice simply never matches, and an explicit "" switches the lookup off.
+    ts->modelSetting[0] = 0;
+    {
+        int mk = jobjGet(js, t, obj, "modelSetting");
+        if (mk >= 0 && t[mk].type == JSMN_STRING) {
+            int ml = jsmnStrCopy(js, &t[mk], ts->modelSetting, sizeof(ts->modelSetting));
+            if (ml <= 0) ts->modelSetting[0] = 0;
+        } else {
+            snprintf(ts->modelSetting, sizeof(ts->modelSetting), "Model Selection");
         }
     }
     // totalFields: the subset of the four usage fields that feeds the TOTAL
@@ -1278,6 +1308,8 @@ static void parseConfigInto(Config *c, const char *js, jsmntok_t *t, int root) {
                     memset(ts, 0, sizeof(*ts));
                     ts->enabled = jboolDefault(js, t, jobjGet(js, t, k, "enabled"), 1);
                     ts->sessionsDir = jstrTok(js, t, jobjGet(js, t, k, "path"), NULL);
+                    ts->fileName = jstrTok(js, t, jobjGet(js, t, k, "fileName"), NULL);
+                    if (ts->fileName && !*ts->fileName) wideFree(&ts->fileName);   // "" = no filter
                     // app: explicit, else the dot-directory above the store
                     // (~/.pi/agent/sessions -> "pi"). It is the aggregation key
                     // and the tokens.labels lookup key.

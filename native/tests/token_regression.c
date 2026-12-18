@@ -11,6 +11,7 @@ typedef struct {
     int models;
     int apps;
     long long bytes;
+    char names[2048];   // every model key with its sum, "app|model=sum" joined by ';'
 } TestScan;
 
 /* count -> alloc -> fill, the parse dance every probe needs. NULL means the
@@ -238,6 +239,20 @@ static int testRun(const wchar_t *profile, const wchar_t *mode, TestScan *scans,
             scans[pass].calls += g_appAgg[i].req;
         }
         for (int i = 0; i < g_modelCount; i++) scans[pass].modelTotal += tokAggSum(&g_modelAgg[i]);
+        /* the model keys with their sums: a case that must prove WHICH model a
+           row landed on (a notice-derived model, not a field) reads these */
+        scans[pass].names[0] = 0;
+        for (int i = 0; i < g_modelCount; i++) {
+            char one[96];
+            int n = snprintf(one, sizeof(one), "%s%s=%lld", i ? ";" : "", g_modelName[i],
+                             tokAggSum(&g_modelAgg[i]));
+            /* the key goes into a JSON string unescaped: a quote or a control
+               byte in a model name must not break the result file */
+            for (char *q = one; *q; q++)
+                if (*q == '"' || *q == '\\' || (unsigned char)*q < 0x20) *q = '_';
+            if (n > 0 && (int)strlen(scans[pass].names) + n < (int)sizeof(scans[pass].names))
+                strcat(scans[pass].names, one);
+        }
         *count = pass + 1;
         if (pass == 0 && (refresh || boundary)) rc = testSeedChange(profile, boundary);
         if (pass == 0 && append) rc = testAppend(profile);
@@ -265,8 +280,9 @@ int wmain(int argc, wchar_t **argv) {
     fprintf(out, "{\"exit\":%d,\"scans\":[", rc);
     for (int i = 0; i < count; i++) {
         TestScan *s = &scans[i];
-        fprintf(out, "%s{\"total\":%lld,\"app_total\":%lld,\"model_total\":%lld,\"calls\":%lld,\"models\":%d,\"apps\":%d,\"bytes\":%lld}",
-                i ? "," : "", s->total, s->appTotal, s->modelTotal, s->calls, s->models, s->apps, s->bytes);
+        fprintf(out, "%s{\"total\":%lld,\"app_total\":%lld,\"model_total\":%lld,\"calls\":%lld,\"models\":%d,\"apps\":%d,\"bytes\":%lld,\"names\":\"%s\"}",
+                i ? "," : "", s->total, s->appTotal, s->modelTotal, s->calls, s->models, s->apps, s->bytes,
+                s->names);
     }
     fprintf(out, "]}\n");
     if (fclose(out) != 0) return 66;

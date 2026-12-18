@@ -16,6 +16,7 @@ const path = require('path');
 const sources = {
   p_ui: fs.readFileSync(path.join(__dirname, '..', 'native', 'src', 'p_ui.c'), 'utf8'),
   p_tokens: fs.readFileSync(path.join(__dirname, '..', 'native', 'src', 'p_tokens.c'), 'utf8'),
+  p_agg: fs.readFileSync(path.join(__dirname, '..', 'native', 'src', 'p_agg.c'), 'utf8'),
   chocobar: fs.readFileSync(path.join(__dirname, '..', 'native', 'src', 'chocobar.c'), 'utf8'),
 };
 
@@ -146,8 +147,8 @@ function check(name, ok, detail) {
   // estimate, whose rows are the only ones flagged as estimated
   check('estimator: only all-zero usage is estimated',
     /if \(sum > 0\) \{/.test(pt) && /else if \(estimating\) \{/.test(pt)
-    && /r\.model, r\.modelLen, 0, tmask\);/.test(pt)
-    && /r\.model, r\.modelLen, 1, tmask\);/.test(pt),
+    && /rmodel, rmlen, 0, tmask\);/.test(pt)
+    && /rmodel, rmlen, 1, tmask\);/.test(pt),
     'a real row is never flagged, an estimated row always is');
 
   // on by default, with the constants in config and a sane floor
@@ -494,6 +495,9 @@ function check(name, ok, detail) {
     'a single right-aligned loop ignores the pinned group and breaks demo parity');
   const dash = fs.readFileSync(path.join(__dirname, '..', 'linux', 'src', 'dash.c'), 'utf8');
   const main = fs.readFileSync(path.join(__dirname, '..', 'linux', 'src', 'main.c'), 'utf8');
+  const pa = sources.p_agg;
+  const pt = sources.p_tokens;
+  const cb = sources.chocobar;
   // The board is a MANAGED popup (v1.6.4): p_ui.c registers ChocobarDash as an
   // owned WS_POPUP - no taskbar button, no titlebar, HWND_TOP at open and
   // coverable afterwards - and on X only a MANAGED window can be coverable and
@@ -581,6 +585,65 @@ function check(name, ok, detail) {
       !/XMoveWindow\(/.test(fit[0]),
       'a position-only clamp on every repaint would snap a dragged board back up');
   }
+  // The OPEN path centres twice (v1.6.10): once on the config height, then
+  // again on the height the content-fit settled on, still before the map.
+  // The fit keeps the top edge, so the first centre alone put a short board
+  // above the screen's middle and grew a long one straight down from there
+  // (the subscription list growing was the report). The second centre must
+  // sit AFTER the fit and BEFORE the resize that places the window.
+  for (const [openFile, src] of [['dash.c', dash], ['subs.c', subs]]) {
+    check(`linux: ${openFile} centres on the fitted height before it maps`,
+      /paintAndFit\(d\);\n(?:[^\n]*\n){0,14}?\s*boardCenterOnHead\(dpy, screen, d->w, d->h, &d->x, &d->y\);\n\s*XMoveResizeWindow\(dpy, d->win, d->x, d->y, \(unsigned\)d->w, \(unsigned\)d->h\);/.test(src),
+      'a board centred on the config height grows down from, or hangs above, the middle');
+  }
+  // One ink per key (v1.6.10): every app and model the named palette does not
+  // cover gets a stable colour hashed from its own name - model rows hash the
+  // LABEL, so one model keeps its ink across apps - and the share bar is a
+  // wash of that colour rather than the pink pair.
+  check('linux: every app and model has a colour of its own',
+    /static Rgb3 keyColor\(const char \*key\)\s*\{/.test(dash) &&
+    /return keyColor\(app\);/.test(dash) &&
+    /Rgb3 dotc = keyColor\(modelLabels\[mi\]\);/.test(dash) &&
+    /shareBar\(cr, d, x0 \+ 2, y \+ \(rowH - bh\) \/ 2\.0, bw, bh, dotc\);/.test(dash),
+    'unnamed apps and models fell back to the dim grey blend');
+  // A picked heatmap cell scopes BOTH tables to that day (v1.6.10): the rows
+  // are the day's apps and models ranked by the day's usage, and the overflow
+  // line counts only the models the day used - all time the store holds 60+
+  // models, so an all-time count on a three-model day read "+60 more".
+  check('linux: a picked day scopes both tables and the overflow count',
+    /int scoped = d->daySel >= 0 && d->daySel < cbTokDayCount\(\);/.test(dash) &&
+    /cbTokDayModelReqs\(d->daySel, i\) <= 0\) continue;/.test(dash) &&
+    /"\+%d more models", mdlAll - mdlRows\)/.test(dash) &&
+    !/g_modelCount - mdlRows/.test(dash),
+    'the tables ranked by the day but counted the overflow over all time');
+  // the day tables cover the models as well as the apps, and the model table
+  // has room for every distinct model a long-lived store accumulates (64 was
+  // measured too small: 73 distinct keys in one ledger)
+  check('tokens: the day tables cover models too, and the model table holds 256',
+    /#define DASH_MAX_MODELS 256/.test(pa) &&
+    /g_dayModel\[DASH_MAX_DAYS\]\[DASH_MAX_MODELS\]/.test(pa) &&
+    /long long cbTokDayModelSum\(int daysBack, int i\)/.test(pa) &&
+    /long long cbTokDayAppSum\(int daysBack, int i\)/.test(pa),
+    'a day-scoped model table needs per-day per-model buckets');
+  // A store whose rows carry no model names it in a setting-change notice on
+  // a non-record line: the notice is read on every line before the record
+  // gate, the row takes its own model when it has one and the notice's
+  // otherwise, and the cursor carries the selection across an appended read.
+  // The setting's name defaults to Antigravity's; "" switches it off.
+  check('tokens: a modelSetting notice names the model for rows without one',
+    /tokModelNotice\(p, len, tk, curModel, \(int\)sizeof\(curModel\)\);\n\s*\/\/ the row's model[\s\S]{0,160}const char \*rmodel = r\.modelLen > 0 \? r\.model : curModel;/.test(pt) &&
+    /if \(tk->modelSet && cur\) lstrcpynA\(cur->model, curModel, \(int\)sizeof\(cur->model\)\);/.test(pt) &&
+    /snprintf\(ts->modelSetting, sizeof\(ts->modelSetting\), "Model Selection"\);/.test(cb),
+    'Antigravity brain rows were credited to whatever model came before them');
+  // fileName: a recursive walk admits only that base name. Antigravity keeps
+  // every transcript four times and the unfiltered walk counted each response
+  // four times; a file-spelled source admits exactly its own base name.
+  check('tokens: fileName filters a walk, and a file-spelled source is its own filter',
+    /wchar_t \*fileName;/.test(cb) && /jobjGet\(js, t, k, "fileName"\)/.test(cb) &&
+    /const wchar_t \*fileName; \} TokKeys;/.test(pt) &&
+    /if \(tk->fileName && lstrcmpiW\(fd\.cFileName, tk->fileName\) != 0\) continue;/.test(pt) &&
+    /isFile = 1;\n\s*tk\.fileName = slash \+ 1;/.test(pt),
+    "an unfiltered walk counted Antigravity's four copies of every response");
   // the board is driven by the bar's loop: one pump, two windows. A nested
   // event loop (dashRun's own while/XPending) froze the bar's clock for as
   // long as the board stayed open - Windows dispatches both windows from one
