@@ -126,7 +126,7 @@ jobs:
 
           PORT_FILE="$WORK/port.txt"
           cat > "$WORK/mock.py" <<'PY'
-          import http.server, json, sys, time
+          import http.server, json, socketserver, sys, time
           now = int(time.time())
           class H(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
@@ -141,7 +141,12 @@ jobs:
                   self.end_headers()
                   self.wfile.write(data)
               def log_message(self, *args): pass
-          srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+          # Avoid socket.getfqdn() blocking inside HTTPServer.server_bind on macOS CI.
+          class FastHTTP(socketserver.TCPServer):
+              allow_reuse_address = True
+          srv = FastHTTP(("127.0.0.1", 0), H)
+          srv.server_name = "127.0.0.1"
+          srv.server_port = srv.server_address[1]
           with open(sys.argv[1], "w") as f:
               f.write(str(srv.server_port))
           srv.serve_forever()
