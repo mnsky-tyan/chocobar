@@ -58,6 +58,12 @@ fn verify_parts_subsequence(repo_root: &Path, parts: &[&str]) {
     }
 }
 
+fn read_lf(path: &Path, label: &str) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("read {label}: {e}"))
+        .replace("\r\n", "\n")
+}
+
 fn assemble_core_tu(repo_root: &Path, out_path: &Path, target_os: &str) {
     let parts = if target_os == "windows" {
         CORE_PARTS_WINDOWS
@@ -66,10 +72,8 @@ fn assemble_core_tu(repo_root: &Path, out_path: &Path, target_os: &str) {
     };
     verify_parts_subsequence(repo_root, parts);
 
-    let base = fs::read_to_string(repo_root.join("native/src/chocobar.c"))
-        .expect("read native/src/chocobar.c");
-    let utils = fs::read_to_string(repo_root.join("native/src/p_utils.c"))
-        .expect("read native/src/p_utils.c");
+    let base = read_lf(&repo_root.join("native/src/chocobar.c"), "native/src/chocobar.c");
+    let utils = read_lf(&repo_root.join("native/src/p_utils.c"), "native/src/p_utils.c");
     let marker = "// --------------------------------------------------------------- config ----";
     assert!(
         base.contains(marker),
@@ -78,8 +82,7 @@ fn assemble_core_tu(repo_root: &Path, out_path: &Path, target_os: &str) {
 
     let mut full = base.replacen(marker, &format!("{utils}\n{marker}"), 1);
     for part in parts.iter().skip(2) {
-        let text = fs::read_to_string(repo_root.join(part))
-            .unwrap_or_else(|e| panic!("read {part}: {e}"));
+        let text = read_lf(&repo_root.join(part), part);
         full.push('\n');
         full.push_str(&text);
     }
@@ -289,6 +292,8 @@ fn main() {
         .expect("compile ui/app.slint");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let is_msvc = target_env == "msvc";
     let core_tu = out_dir.join("core_tu.c");
     assemble_core_tu(repo_root, &core_tu, &target_os);
 
@@ -298,12 +303,15 @@ fn main() {
         .define("CHOCOBAR_PORTABLE", Some("1"))
         .include(repo_root.join("native/src"))
         .include(repo_root.join("native/vendor"))
-        .include(repo_root.join("linux/src"))
-        .flag_if_supported("-Wall")
-        .flag_if_supported("-Wextra")
-        .flag_if_supported("-Wno-unused-parameter")
-        .flag_if_supported("-Wno-unused-function")
-        .flag_if_supported("-Wno-unused-variable");
+        .include(repo_root.join("linux/src"));
+    if !is_msvc {
+        core_cc
+            .flag_if_supported("-Wall")
+            .flag_if_supported("-Wextra")
+            .flag_if_supported("-Wno-unused-parameter")
+            .flag_if_supported("-Wno-unused-function")
+            .flag_if_supported("-Wno-unused-variable");
+    }
     if target_os == "windows" {
         core_cc.define("UNICODE", Some("1")).define("_UNICODE", Some("1"));
     }
@@ -315,10 +323,13 @@ fn main() {
         .define("CHOCOBAR_PORTABLE", Some("1"))
         .include(repo_root.join("native/src"))
         .include(repo_root.join("native/vendor"))
-        .include(repo_root.join("linux/src"))
-        .flag_if_supported("-Wall")
-        .flag_if_supported("-Wextra")
-        .flag_if_supported("-Wno-unused-parameter");
+        .include(repo_root.join("linux/src"));
+    if !is_msvc {
+        bridge_cc
+            .flag_if_supported("-Wall")
+            .flag_if_supported("-Wextra")
+            .flag_if_supported("-Wno-unused-parameter");
+    }
 
     if target_os == "linux" {
         let mut adapter_cc = cc::Build::new();

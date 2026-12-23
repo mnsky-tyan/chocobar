@@ -621,7 +621,7 @@ impl MacHost {
         menu_win: &crate::MenuWindow,
         sw: &MinimalSoftwareWindow,
     ) -> i32 {
-        let mut h_css = 8.0;
+        let mut h_css: f64 = 8.0;
         for item in MENU_ITEMS {
             h_css += if item.separator { 5.0 } else { 21.0 };
         }
@@ -659,7 +659,9 @@ impl MacHost {
             menu_win.set_hover_index(hover);
             buf.fill(BgraPremul::default());
             sw.request_redraw();
-            sw.draw_if_needed(|renderer| renderer.render(buf, wp as usize));
+            sw.draw_if_needed(|renderer| {
+                renderer.render(buf, wp as usize);
+            });
             unsafe {
                 macHostPresentBgra(mwin, buf.as_ptr() as *const u8, wp, hp, self.scale);
             }

@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install X11, D-Bus, and curl dev libs
         run: |
@@ -43,7 +43,7 @@ jobs:
           ./target/release/chocobar-slint --version
           ! ldd ./target/release/chocobar-slint | grep -iE "cairo|libGL|vulkan|wayland|libQt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chocobar-slint-linux
           path: slint/target/release/chocobar-slint
@@ -53,7 +53,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -69,7 +69,7 @@ jobs:
           Write-Host "version: $out"
           if (-not ($out -match "slint-poc")) { exit 1 }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: chocobar-slint-windows
           path: slint/target/release/chocobar-slint.exe
@@ -79,7 +79,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -205,7 +205,7 @@ jobs:
           ls -lh "$WORK/out/"
           cp "$WORK/out/"*.png "$GITHUB_WORKSPACE/slint/" 2>/dev/null || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: chocobar-slint-macos
