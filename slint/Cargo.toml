@@ -1,0 +1,32 @@
+[package]
+name = "chocobar-slint"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Cross-platform Slint UI proof of concept for Chocobar over the shared C core"
+
+[features]
+default = []
+
+[dependencies]
+# Slint software renderer: zero GPU context overhead on a 24-48 px status strip.
+# Default backend (winit) is disabled so each OS hosts MinimalSoftwareWindow in
+# its own thin native window (32-bit ARGB + BELOW + InputHint=False on X11).
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "renderer-software",
+    "compat-1-2",
+] }
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11 = { version = "2.21.0", features = ["xlib", "xrender", "xfixes", "xcursor"] }
+
+[build-dependencies]
+cc = "1.15.0"
+slint-build = "1.19.1"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+opt-level = "s"

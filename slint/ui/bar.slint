@@ -1,0 +1,222 @@
+import "../assets/ComicNeue-Regular.otf";
+import "../assets/ComicNeue-Bold.otf";
+
+export struct ChipData {
+    id: int,
+    icon-commands: string,
+    icon-stroke-mul: float,
+    icon-color: color,
+    has-icon: bool,
+    is-battery: bool,
+    batt-pct: int,
+    batt-ac: bool,
+    batt-warn: bool,
+    text: string,
+    text-color: color,
+    clickable: bool,
+}
+
+export struct ThemeData {
+    bg: color,
+    border: color,
+    fg: color,
+    fg-dim: color,
+    pink: color,
+    pink-deep: color,
+    warn: color,
+    good: color,
+    yellow: color,
+    divider: color,
+    icon-color: color,
+    icon-opacity: float,
+    radius: length,
+    font-family: string,
+    font-size: length,
+}
+
+component ChipView inherits Rectangle {
+    in property <ChipData> chip;
+    in property <ThemeData> theme;
+    in property <bool> hovered: false;
+    callback clicked(int);
+    callback hover-changed(int, bool);
+
+    height: 100%;
+    background: transparent;
+    // Size tightly to contents plus hover padding when needed via inner layout.
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+
+    // Rounded hover pill behind clickable left-group chips (mirrors p_ui.c / main.c).
+    if chip.clickable && hovered : Rectangle {
+        x: -6px;
+        y: 3px;
+        width: parent.width + 12px;
+        height: parent.height - 6px;
+        border-radius: 7px;
+        background: theme.pink.with-alpha(0.5);
+    }
+
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: chip.has-icon ? 5px : 0px;
+
+        if chip.has-icon : Rectangle {
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2 - 1px;
+            background: transparent;
+
+            Path {
+                width: 12px;
+                height: 12px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: chip.icon-commands;
+                stroke: chip.icon-color.with-alpha(theme.icon-opacity);
+                stroke-width: 1.1px * chip.icon-stroke-mul;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+
+            if chip.is-battery && chip.batt-pct > 0 : Rectangle {
+                x: (4.3 / 24.0) * 12px;
+                y: (9.7 / 24.0) * 12px;
+                width: (12.4 * min(100, max(0, chip.batt-pct)) / 100.0 / 24.0) * 12px;
+                height: (5.1 / 24.0) * 12px;
+                border-radius: 0.4px;
+                background: (chip.batt-ac
+                    ? theme.good
+                    : (chip.batt-warn ? theme.warn : chip.icon-color)).with-alpha(theme.icon-opacity);
+            }
+
+            if chip.is-battery && chip.batt-ac : Path {
+                width: 12px;
+                height: 12px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M 12.2 8.9 L 9.6 12.4 L 12.0 12.4 L 9.9 15.7";
+                stroke: #ffffff.with-alpha(0.95);
+                stroke-width: 0.9px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+        }
+
+        Text {
+            text: chip.text;
+            color: chip.text-color;
+            font-family: theme.font-family;
+            font-size: theme.font-size;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+            height: 100%;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: chip.clickable;
+        mouse-cursor: chip.clickable ? pointer : default;
+        clicked => {
+            root.clicked(chip.id);
+        }
+        changed has-hover => {
+            root.hover-changed(chip.id, self.has-hover);
+        }
+    }
+}
+
+export component BarWindow inherits Window {
+    in property <ThemeData> theme: {
+        bg: #e8d8c3.with-alpha(0.47),
+        border: #d9ccb2.with-alpha(0.55),
+        fg: #080808,
+        fg-dim: #5a5245,
+        pink: #f0dee4,
+        pink-deep: #d493aa,
+        warn: #a00000,
+        good: #006400,
+        yellow: #d8c77a,
+        divider: #d9ccb2,
+        icon-color: #d493aa,
+        icon-opacity: 0.9,
+        radius: 8px,
+        font-family: "Comic Neue",
+        font-size: 10px,
+    };
+    in property <[ChipData]> left-chips: [];
+    in property <[ChipData]> right-chips: [];
+    in property <int> hovered-chip-id: -1;
+    out property <length> content-min-width:
+        16px + 18px
+        + left-box.preferred-width
+        + ((left-chips.length > 0 && right-chips.length > 0) ? 14px : 0px)
+        + right-box.preferred-width;
+
+    callback chip-clicked(int);
+    callback chip-hovered(int, bool);
+
+    background: transparent;
+    no-frame: true;
+    default-font-family: theme.font-family;
+    default-font-size: theme.font-size;
+
+    // Translucent rounded strip with divider hairline (no compositor blur hint).
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: theme.radius;
+        background: theme.bg;
+        border-width: 1px;
+        border-color: theme.border;
+        clip: true;
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 18px;
+            padding-top: 0px;
+            padding-bottom: 0px;
+            spacing: 0px;
+
+            left-box := HorizontalLayout {
+                alignment: start;
+                spacing: 14px;
+                horizontal-stretch: 0;
+
+                for chip in root.left-chips : ChipView {
+                    chip: chip;
+                    theme: root.theme;
+                    hovered: root.hovered-chip-id == chip.id;
+                    clicked(id) => { root.chip-clicked(id); }
+                    hover-changed(id, on) => { root.chip-hovered(id, on); }
+                }
+            }
+
+            // Empty middle run separating left pinned chips from right metric chips.
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+            }
+
+            right-box := HorizontalLayout {
+                alignment: end;
+                spacing: 14px;
+                horizontal-stretch: 0;
+
+                for chip in root.right-chips : ChipView {
+                    chip: chip;
+                    theme: root.theme;
+                    hovered: false;
+                    clicked(id) => { root.chip-clicked(id); }
+                    hover-changed(id, on) => { root.chip-hovered(id, on); }
+                }
+            }
+        }
+    }
+}

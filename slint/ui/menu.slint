@@ -1,0 +1,99 @@
+import "../assets/ComicNeue-Regular.otf";
+
+export struct MenuRowData {
+    id: int,
+    label: string,
+    is-separator: bool,
+    checked: bool,
+}
+
+export component MenuWindow inherits Window {
+    in property <color> bg: #e8d8c3.with-alpha(0.97);
+    in property <color> border: #d9ccb2.with-alpha(0.75);
+    in property <color> fg: #080808;
+    in property <color> divider: #d9ccb2.with-alpha(0.55);
+    in property <color> accent: #d493aa;
+    in property <color> hover-bg: #ebdadd;
+    in property <string> font-family: "Comic Neue";
+    in property <length> font-size: 9px;
+    in property <length> radius: 8px;
+    in property <[MenuRowData]> rows: [];
+    in-out property <int> hover-index: -1;
+
+    callback row-activated(int);
+
+    background: transparent;
+    no-frame: true;
+    default-font-family: font-family;
+    default-font-size: font-size;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.radius;
+        background: root.bg;
+        border-width: 1px;
+        border-color: root.border;
+        clip: true;
+
+        VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            padding-left: 0px;
+            padding-right: 0px;
+            spacing: 0px;
+
+            for row[idx] in root.rows : Rectangle {
+                width: 100%;
+                height: row.is-separator ? 5px : 21px;
+                background: (!row.is-separator && idx == root.hover-index)
+                    ? root.hover-bg
+                    : transparent;
+
+                if row.is-separator : Rectangle {
+                    x: 10px;
+                    y: (parent.height - 1px) / 2;
+                    width: parent.width - 20px;
+                    height: 1px;
+                    background: root.divider;
+                }
+
+                if !row.is-separator && idx == root.hover-index : Rectangle {
+                    x: 0px;
+                    y: 4px;
+                    width: 2px;
+                    height: parent.height - 8px;
+                    background: root.accent;
+                }
+
+                if !row.is-separator : Text {
+                    x: 8px;
+                    width: parent.width - 34px;
+                    height: parent.height;
+                    text: row.label;
+                    color: (idx == root.hover-index) ? root.accent : root.fg;
+                    font-family: root.font-family;
+                    font-size: root.font-size;
+                    vertical-alignment: center;
+                }
+
+                if !row.is-separator && row.checked : Path {
+                    x: parent.width - 17px;
+                    y: (parent.height - 12px) / 2;
+                    width: 12px;
+                    height: 12px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    commands: "M 1 6 L 4.5 9.5 L 11 2";
+                    stroke: root.accent;
+                    stroke-width: 1.8px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                    fill: transparent;
+                }
+            }
+        }
+    }
+}
