@@ -304,7 +304,11 @@ fn main() {
         .include(repo_root.join("native/src"))
         .include(repo_root.join("native/vendor"))
         .include(repo_root.join("linux/src"));
-    if !is_msvc {
+    if is_msvc {
+        core_cc
+            .flag("/std:c11")
+            .define("_CRT_SECURE_NO_WARNINGS", Some("1"));
+    } else {
         core_cc
             .flag_if_supported("-Wall")
             .flag_if_supported("-Wextra")
@@ -324,7 +328,11 @@ fn main() {
         .include(repo_root.join("native/src"))
         .include(repo_root.join("native/vendor"))
         .include(repo_root.join("linux/src"));
-    if !is_msvc {
+    if is_msvc {
+        bridge_cc
+            .flag("/std:c11")
+            .define("_CRT_SECURE_NO_WARNINGS", Some("1"));
+    } else {
         bridge_cc
             .flag_if_supported("-Wall")
             .flag_if_supported("-Wextra")
