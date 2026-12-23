@@ -115,7 +115,7 @@ fn to_table_rows(mut rows: Vec<AggRow>, card_bg: (u8, u8, u8), limit: Option<usi
 pub fn populate_token_dash(
     dash: &TokenDashWindow,
     selected_days_back: i32,
-    last_scan_epoch: libc::time_t,
+    last_scan_epoch: i64,
     busy: bool,
 ) {
     let pal = load_palette();
@@ -186,7 +186,7 @@ pub fn populate_token_dash(
         (1, 1, 1)
     };
 
-    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let now = core_ffi::now_sec();
     let (_, _, end_dow) = local_date_for_days_back(now, 0);
 
     let mut months = Vec::new();

@@ -69,10 +69,9 @@ pub struct SubsWindowData {
     pub reset_at: i64,
 }
 
-#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default)]
-pub struct LinuxMetrics {
+pub struct OsMetrics {
     pub cpu: c_double,
     pub ram: c_double,
     pub temp_c: c_double,
@@ -82,7 +81,7 @@ pub struct LinuxMetrics {
     pub batt_valid: c_int,
     pub gpu: c_double,
     pub pet_running: c_int,
-    pub clock_now: libc::time_t,
+    pub clock_now: i64,
 }
 
 #[cfg(target_os = "linux")]
@@ -253,17 +252,14 @@ unsafe extern "C" {
     fn cbSubsFetchedEpochMs() -> c_longlong;
     fn cbSubsRefetchNow();
 
-    #[cfg(target_os = "linux")]
     fn cbBridgeMetricsPrime();
-    #[cfg(target_os = "linux")]
-    fn cbBridgeMetricsPoll(out: *mut LinuxMetrics);
+    fn cbBridgeMetricsPoll(out: *mut OsMetrics);
+    fn cbBridgeLocalTime(epoch_sec: c_longlong, is_utc: c_int, out: *mut c_int);
+    fn cbBridgeNowSec() -> c_longlong;
     #[cfg(target_os = "linux")]
     fn cbBridgeKwinSelfHeal() -> c_int;
-    #[cfg(target_os = "linux")]
     fn cbBridgePetRunning(path: *const c_char) -> c_int;
-    #[cfg(target_os = "linux")]
     fn cbBridgePetStop(path: *const c_char) -> c_int;
-    #[cfg(target_os = "linux")]
     fn cbBridgePetUsable(path: *const c_char) -> c_int;
 
     #[cfg(target_os = "linux")]
@@ -674,14 +670,24 @@ pub fn svg_icon_commands(id: c_int) -> (String, f32) {
     (cmd, wmul)
 }
 
-#[cfg(target_os = "linux")]
+pub fn now_sec() -> i64 {
+    unsafe { cbBridgeNowSec() as i64 }
+}
+
+pub fn calendar_parts(epoch_sec: i64, is_utc: bool) -> [i32; 7] {
+    let mut out = [0 as c_int; 7];
+    unsafe {
+        cbBridgeLocalTime(epoch_sec as c_longlong, if is_utc { 1 } else { 0 }, out.as_mut_ptr());
+    }
+    out
+}
+
 pub fn metrics_prime() {
     unsafe { cbBridgeMetricsPrime() }
 }
 
-#[cfg(target_os = "linux")]
-pub fn metrics_poll() -> LinuxMetrics {
-    let mut m = LinuxMetrics::default();
+pub fn metrics_poll() -> OsMetrics {
+    let mut m = OsMetrics::default();
     unsafe { cbBridgeMetricsPoll(&mut m) };
     m
 }
@@ -693,7 +699,6 @@ pub fn kwin_self_heal() {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub fn pet_usable(path: &str) -> bool {
     let Ok(cpath) = CString::new(path) else {
         return false;
@@ -701,7 +706,6 @@ pub fn pet_usable(path: &str) -> bool {
     unsafe { cbBridgePetUsable(cpath.as_ptr()) != 0 }
 }
 
-#[cfg(target_os = "linux")]
 pub fn pet_running(path: &str) -> bool {
     let Ok(cpath) = CString::new(path) else {
         return false;
@@ -709,7 +713,6 @@ pub fn pet_running(path: &str) -> bool {
     unsafe { cbBridgePetRunning(cpath.as_ptr()) != 0 }
 }
 
-#[cfg(target_os = "linux")]
 pub fn pet_stop(path: &str) {
     if let Ok(cpath) = CString::new(path) {
         unsafe {

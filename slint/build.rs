@@ -2,9 +2,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Core parts shared with native/build.sh and linux/build.sh.
-/// Relative order must stay a subsequence of native/build.sh's authoritative PARTS list.
-const CORE_PARTS: &[&str] = &[
+/// Portable core parts (Linux / macOS). Order must stay a subsequence of native/build.sh PARTS.
+const CORE_PARTS_PORTABLE: &[&str] = &[
     "native/src/chocobar.c",
     "native/src/p_utils.c",
     "native/src/p_svg.c",
@@ -13,7 +12,18 @@ const CORE_PARTS: &[&str] = &[
     "native/src/p_agg.c",
 ];
 
-fn verify_parts_subsequence(repo_root: &Path) {
+/// Windows core parts: adds p_metrics.c for real Win32 CPU/GPU/RAM/temp/vol/battery/pet.
+const CORE_PARTS_WINDOWS: &[&str] = &[
+    "native/src/chocobar.c",
+    "native/src/p_utils.c",
+    "native/src/p_svg.c",
+    "native/src/p_metrics.c",
+    "native/src/p_subs.c",
+    "native/src/p_tokens.c",
+    "native/src/p_agg.c",
+];
+
+fn verify_parts_subsequence(repo_root: &Path, parts: &[&str]) {
     let native_build = fs::read_to_string(repo_root.join("native/build.sh"))
         .expect("read native/build.sh for PARTS drift guard");
     let mut in_parts = false;
@@ -35,7 +45,7 @@ fn verify_parts_subsequence(repo_root: &Path) {
     }
 
     let mut prev: isize = -1;
-    for part in CORE_PARTS {
+    for part in parts {
         let idx = native_parts
             .iter()
             .position(|p| p == part)
@@ -48,7 +58,14 @@ fn verify_parts_subsequence(repo_root: &Path) {
     }
 }
 
-fn assemble_core_tu(repo_root: &Path, out_path: &Path) {
+fn assemble_core_tu(repo_root: &Path, out_path: &Path, target_os: &str) {
+    let parts = if target_os == "windows" {
+        CORE_PARTS_WINDOWS
+    } else {
+        CORE_PARTS_PORTABLE
+    };
+    verify_parts_subsequence(repo_root, parts);
+
     let base = fs::read_to_string(repo_root.join("native/src/chocobar.c"))
         .expect("read native/src/chocobar.c");
     let utils = fs::read_to_string(repo_root.join("native/src/p_utils.c"))
@@ -60,35 +77,141 @@ fn assemble_core_tu(repo_root: &Path, out_path: &Path) {
     );
 
     let mut full = base.replacen(marker, &format!("{utils}\n{marker}"), 1);
-    for part in CORE_PARTS.iter().skip(2) {
+    for part in parts.iter().skip(2) {
         let text = fs::read_to_string(repo_root.join(part))
             .unwrap_or_else(|e| panic!("read {part}: {e}"));
         full.push('\n');
         full.push_str(&text);
     }
 
-    for hdr in [
-        "<initguid.h>",
-        "<windows.h>",
-        "<windowsx.h>",
-        "<dwmapi.h>",
-        "<pdh.h>",
-        "<shellapi.h>",
-        "<mmdeviceapi.h>",
-        "<endpointvolume.h>",
-        "<tlhelp32.h>",
-        "<winhttp.h>",
-        "<winsock2.h>",
-        "<iphlpapi.h>",
-        "<ws2tcpip.h>",
-    ] {
-        full = full.replace(&format!("#include {hdr}"), "#include \"chocobar_core.h\"");
+    if target_os == "windows" {
+        // Keep real Win32 headers and WinHTTP (never pull in libcurl on Windows).
+        // Guard only the three CHOCOBAR_PORTABLE curl blocks inside p_subs.c.
+        full = full.replacen(
+            "#ifndef CHOCOBAR_PORTABLE\nstatic void writeLogA(const char *s); // p_ui\n#endif",
+            "static void writeLogA(const char *s) { (void)s; }",
+            1,
+        );
+        full = full.replace(
+            "#ifdef CHOCOBAR_PORTABLE\n#include <curl/curl.h>",
+            "#if defined(CHOCOBAR_PORTABLE) && !defined(_WIN32)\n#include <curl/curl.h>",
+        );
+        full = full.replace(
+            "#ifdef CHOCOBAR_PORTABLE\n// Grow-on-demand response buffer for the curl write callback:",
+            "#if defined(CHOCOBAR_PORTABLE) && !defined(_WIN32)\n// Grow-on-demand response buffer for the curl write callback:",
+        );
+        full = full.replace(
+            "    *outStatus = 0; *outLen = 0;\n#ifdef CHOCOBAR_PORTABLE\n    // libcurl: one request per easy handle.",
+            "    *outStatus = 0; *outLen = 0;\n#if defined(CHOCOBAR_PORTABLE) && !defined(_WIN32)\n    // libcurl: one request per easy handle.",
+        );
+        // Expose static p_metrics.c pollers through the same cbBridge* names Linux uses.
+        full.push_str(
+            r#"
+typedef struct {
+    double cpu;
+    double ram;
+    double temp_c;
+    int volume;
+    int batt_pct;
+    int batt_ac;
+    int batt_valid;
+    double gpu;
+    int pet_running;
+    long long clock_now;
+} WinBridgeMetrics;
+
+void cbBridgeMetricsPrime(void) {
+    pollCpu();
+    gpuInit();
+    volumeInit();
+}
+
+void cbBridgeMetricsPoll(WinBridgeMetrics *out) {
+    if (!out) return;
+    pollCpu();
+    pollRam();
+    pollBattery();
+    pollVolume();
+    pollGpu();
+    pollHwinfoSm();
+    pollHwinfoSm2();
+    out->cpu = g_cpuHave ? g_m.cpu : -1.0;
+    out->ram = g_m.ram;
+    out->temp_c = g_m.tempOk ? g_m.tempC : -1.0;
+    out->volume = g_m.volume;
+    out->batt_pct = g_m.battPct;
+    out->batt_ac = g_m.battAc;
+    out->batt_valid = g_m.battValid;
+    out->gpu = g_m.gpu;
+    out->pet_running = (g_cfg.petEnabled && g_cfg.petExePath && *g_cfg.petExePath)
+        ? petRunning(g_cfg.petExePath)
+        : 0;
+    out->clock_now = (long long)time(NULL);
+}
+
+int cbBridgePetUsable(const char *path) {
+    return (path && *path) ? 1 : 0;
+}
+
+int cbBridgePetRunning(const char *path) {
+    if (!path || !*path) return 0;
+    wchar_t w[MAX_PATH];
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH);
+    return (n > 0) ? petRunning(w) : 0;
+}
+
+int cbBridgePetStop(const char *path) {
+    if (!path || !*path) return 0;
+    wchar_t w[MAX_PATH];
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH);
+    if (n <= 0) return 0;
+    wchar_t base[MAX_PATH];
+    lstrcpynW(base, pathBaseName(w), MAX_PATH);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe;
+    pe.dwSize = sizeof(pe);
+    int stopped = 0;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (lstrcmpiW(pe.szExeFile, base) == 0) {
+                HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+                if (hp) {
+                    if (TerminateProcess(hp, 0)) stopped = 1;
+                    CloseHandle(hp);
+                }
+            }
+        } while (Process32NextW(snap, &pe));
     }
-    full = full.replacen(
-        "#include <stdio.h>",
-        "#include \"chocobar_core.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>",
-        1,
-    );
+    CloseHandle(snap);
+    return stopped;
+}
+"#,
+        );
+    } else {
+        for hdr in [
+            "<initguid.h>",
+            "<windows.h>",
+            "<windowsx.h>",
+            "<dwmapi.h>",
+            "<pdh.h>",
+            "<shellapi.h>",
+            "<mmdeviceapi.h>",
+            "<endpointvolume.h>",
+            "<tlhelp32.h>",
+            "<winhttp.h>",
+            "<winsock2.h>",
+            "<iphlpapi.h>",
+            "<ws2tcpip.h>",
+        ] {
+            full = full.replace(&format!("#include {hdr}"), "#include \"chocobar_core.h\"");
+        }
+        full = full.replacen(
+            "#include <stdio.h>",
+            "#include \"chocobar_core.h\"\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>",
+            1,
+        );
+    }
 
     fs::write(out_path, full).expect("write assembled core_tu.c");
 }
@@ -107,7 +230,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/ComicNeue-Bold.otf");
     println!("cargo:rerun-if-changed=src/c_bridge.c");
     println!("cargo:rerun-if-changed=../native/build.sh");
-    for part in CORE_PARTS {
+    for part in CORE_PARTS_WINDOWS {
         println!("cargo:rerun-if-changed=../{part}");
     }
     println!("cargo:rerun-if-changed=../native/src/chocobar_core.h");
@@ -120,19 +243,15 @@ fn main() {
     println!("cargo:rerun-if-changed=../linux/src/selfheal.c");
     println!("cargo:rerun-if-changed=../linux/src/geomwatch.js.inc");
 
-    // Compile Slint UI files.
     let slint_cfg = slint_build::CompilerConfiguration::new()
         .with_style("fluent-light".into());
     slint_build::compile_with_config("ui/app.slint", slint_cfg)
         .expect("compile ui/app.slint");
 
-    verify_parts_subsequence(repo_root);
-    let core_tu = out_dir.join("core_tu.c");
-    assemble_core_tu(repo_root, &core_tu);
-
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let core_tu = out_dir.join("core_tu.c");
+    assemble_core_tu(repo_root, &core_tu, &target_os);
 
-    // Shared core TU (same unused suppressions as linux/build.sh).
     let mut core_cc = cc::Build::new();
     core_cc
         .file(&core_tu)
@@ -144,10 +263,12 @@ fn main() {
         .flag_if_supported("-Wextra")
         .flag_if_supported("-Wno-unused-parameter")
         .flag_if_supported("-Wno-unused-function")
-        .flag_if_supported("-Wno-unused-variable")
-        .compile("chocobar_core");
+        .flag_if_supported("-Wno-unused-variable");
+    if target_os == "windows" {
+        core_cc.define("UNICODE", Some("1")).define("_UNICODE", Some("1"));
+    }
+    core_cc.compile("chocobar_core");
 
-    // Thin adapter + bridge + OS modules.
     let mut bridge_cc = cc::Build::new();
     bridge_cc
         .file(manifest_dir.join("src/c_bridge.c"))
@@ -160,7 +281,6 @@ fn main() {
         .flag_if_supported("-Wno-unused-parameter");
 
     if target_os == "linux" {
-        // macos/src/adapter.m is pure C (proven on every build with -x c).
         let mut adapter_cc = cc::Build::new();
         adapter_cc
             .file(repo_root.join("macos/src/adapter.m"))
@@ -189,6 +309,14 @@ fn main() {
         println!("cargo:rustc-link-lib=curl");
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
+    } else if target_os == "windows" {
+        bridge_cc.define("UNICODE", Some("1")).define("_UNICODE", Some("1"));
+        for lib in [
+            "dwmapi", "pdh", "ole32", "gdi32", "winhttp", "msimg32",
+            "user32", "shell32", "advapi32", "ws2_32", "iphlpapi",
+        ] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
     }
 
     bridge_cc.compile("chocobar_bridge");

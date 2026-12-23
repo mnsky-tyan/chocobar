@@ -41,16 +41,13 @@ pub fn fmt_tokens(n: i64) -> String {
 }
 
 /// Clock formatter supporting `{MMM}`, `{dd}`, `{Wkk}`, `{HH}`, `{mm}`, `{ss}`.
-pub fn fmt_clock(fmt: &str, now: libc::time_t) -> String {
+pub fn fmt_clock(fmt: &str, now: i64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     const WDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::localtime_r(&now, &mut tm);
-    }
+    let [_y, mon0, mday, wday, hour, min, sec] = crate::core_ffi::calendar_parts(now, false);
 
     let tpl = if fmt.is_empty() {
         "{MMM} {dd} ({Wkk}) {HH}:{mm}"
@@ -66,18 +63,12 @@ pub fn fmt_clock(fmt: &str, now: libc::time_t) -> String {
         if let Some(close) = after.find('}') {
             let tok = &after[..close];
             let rep = match tok {
-                "MMM" => {
-                    let idx = (tm.tm_mon.clamp(0, 11)) as usize;
-                    Some(MONTHS[idx].to_string())
-                }
-                "dd" => Some(format!("{:02}", tm.tm_mday)),
-                "Wkk" => {
-                    let idx = ((tm.tm_wday + 6) % 7).clamp(0, 6) as usize;
-                    Some(WDAYS[idx].to_string())
-                }
-                "HH" => Some(format!("{:02}", tm.tm_hour)),
-                "mm" => Some(format!("{:02}", tm.tm_min)),
-                "ss" => Some(format!("{:02}", tm.tm_sec)),
+                "MMM" => Some(MONTHS[mon0.clamp(0, 11) as usize].to_string()),
+                "dd" => Some(format!("{:02}", mday)),
+                "Wkk" => Some(WDAYS[((wday + 6) % 7).clamp(0, 6) as usize].to_string()),
+                "HH" => Some(format!("{:02}", hour)),
+                "mm" => Some(format!("{:02}", min)),
+                "ss" => Some(format!("{:02}", sec)),
                 _ => None,
             };
             if let Some(s) = rep {
@@ -182,38 +173,28 @@ pub fn row_wash_color(card_bg: (u8, u8, u8), ink: (u8, u8, u8)) -> (u8, u8, u8) 
 }
 
 /// Local `HH:MM:SS` timestamp for dashboard and subscription footers.
-pub fn fmt_hms(epoch_sec: libc::time_t) -> String {
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::localtime_r(&epoch_sec, &mut tm);
-    }
-    format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+pub fn fmt_hms(epoch_sec: i64) -> String {
+    let [_, _, _, _, hour, min, sec] = crate::core_ffi::calendar_parts(epoch_sec, false);
+    format!("{:02}:{:02}:{:02}", hour, min, sec)
 }
 
 /// Format `wallNowLocalMs()` (already shifted to local wall-clock time by `p_utils.c`).
+/// On POSIX it uses Unix epoch ms; on Windows it uses FILETIME 1601-based ms.
 pub fn fmt_hms_local_ms(local_epoch_ms: i64) -> String {
-    let sec = (local_epoch_ms / 1000) as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::gmtime_r(&sec, &mut tm);
-    }
-    format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+    #[cfg(target_os = "windows")]
+    let sec = (local_epoch_ms - 11_644_473_600_000) / 1000;
+    #[cfg(not(target_os = "windows"))]
+    let sec = local_epoch_ms / 1000;
+    let [_, _, _, _, hour, min, s] = crate::core_ffi::calendar_parts(sec, true);
+    format!("{:02}:{:02}:{:02}", hour, min, s)
 }
 
 /// Local `YYYY-MM-DD` date string and month index for `now - days_back * 86400`.
-pub fn local_date_for_days_back(now: libc::time_t, days_back: i32) -> (String, usize, i32) {
-    let ts = now - (days_back as libc::time_t) * 86400;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::localtime_r(&ts, &mut tm);
-    }
-    let label = format!(
-        "{:04}-{:02}-{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday
-    );
-    (label, tm.tm_mon.clamp(0, 11) as usize, tm.tm_wday)
+pub fn local_date_for_days_back(now: i64, days_back: i32) -> (String, usize, i32) {
+    let ts = now - (days_back as i64) * 86400;
+    let [year, mon0, mday, wday, _, _, _] = crate::core_ffi::calendar_parts(ts, false);
+    let label = format!("{:04}-{:02}-{:02}", year, mon0 + 1, mday);
+    (label, mon0.clamp(0, 11) as usize, wday)
 }
 
 pub const MONTH_NAMES: [&str; 12] = [
@@ -225,7 +206,7 @@ pub fn fmt_reset_countdown(reset_epoch_ms: i64) -> String {
     if reset_epoch_ms <= 0 {
         return "reset \u{2014}".to_string();
     }
-    let now_ms = unsafe { libc::time(std::ptr::null_mut()) as i64 } * 1000;
+    let now_ms = crate::core_ffi::now_sec() * 1000;
     let delta = reset_epoch_ms - now_ms;
     if delta <= 0 {
         return "reset now".to_string();

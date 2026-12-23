@@ -8,8 +8,13 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include "chocobar_core.h"
+#endif
 #include "version.h"
 #include "svg_geometry.h"
 #include "subs_types.h"
@@ -218,4 +223,29 @@ int cbBridgeSubsFmtNum(long long n, char *out, int cap) {
     w[0] = 0;
     cbSubsFmtNum(n, w, 32);
     return wideToUtf8(w, out, cap);
+}
+
+// Cross-platform calendar breakdown: out = [year, month0, mday, wday, hour, min, sec].
+void cbBridgeLocalTime(long long epochSec, int isUtc, int out[7]) {
+    time_t t = (time_t)epochSec;
+    struct tm tm;
+    memset(&tm, 0, sizeof(tm));
+#ifdef _WIN32
+    if (isUtc) gmtime_s(&tm, &t);
+    else localtime_s(&tm, &t);
+#else
+    if (isUtc) gmtime_r(&t, &tm);
+    else localtime_r(&t, &tm);
+#endif
+    out[0] = tm.tm_year + 1900;
+    out[1] = tm.tm_mon;
+    out[2] = tm.tm_mday;
+    out[3] = tm.tm_wday;
+    out[4] = tm.tm_hour;
+    out[5] = tm.tm_min;
+    out[6] = tm.tm_sec;
+}
+
+long long cbBridgeNowSec(void) {
+    return (long long)time(NULL);
 }

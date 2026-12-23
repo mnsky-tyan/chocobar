@@ -2,15 +2,14 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use slint::platform::software_renderer::MinimalSoftwareWindow;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 mod boards;
 mod core_ffi;
@@ -28,11 +27,12 @@ use format::{
     MENU_QUIT, MENU_RELOAD, MENU_SUBS_DASH, MENU_TOKEN_DASH, MENU_UPDATES, blend_rgb, fmt_clock,
     fmt_tokens, parse_hex_color, resolve_font_family, rgb_color,
 };
-use platform::linux_x11::{BarEvent, BoardEvent, BoardHandle, RoutedEvent, X11Host};
+use platform::{BarEvent, BoardEvent, BoardHandle, Host, RoutedEvent};
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 const BOARD_RADIUS_CSS: f64 = 10.0;
 
+#[cfg(target_os = "linux")]
 extern "C" fn on_signal(_sig: libc::c_int) {
     QUIT.store(true, Ordering::Relaxed);
 }
@@ -44,11 +44,28 @@ struct FileId {
     size: u64,
 }
 
+#[cfg(target_os = "linux")]
 fn file_id(path: &str) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
     let md = fs::metadata(path).ok()?;
     Some(FileId {
         sec: md.mtime(),
         nsec: md.mtime_nsec(),
+        size: md.len(),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn file_id(path: &str) -> Option<FileId> {
+    let md = fs::metadata(path).ok()?;
+    let dur = md
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(FileId {
+        sec: dur.as_secs() as i64,
+        nsec: dur.subsec_nanos() as i64,
         size: md.len(),
     })
 }
@@ -59,6 +76,9 @@ fn default_config_path() -> String {
     {
         return p;
     }
+    #[cfg(target_os = "windows")]
+    let home = env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
+    #[cfg(not(target_os = "windows"))]
     let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
     format!("{home}/.wizbar/config.json")
 }
@@ -71,151 +91,155 @@ fn config_dir_of(cfg_path: &str) -> String {
         .unwrap_or_else(|| ".".to_string())
 }
 
-fn default_terminal_class(cls: &str) -> bool {
-    const TERMS: &[&str] = &[
-        "kitty",
-        "konsole",
-        "alacritty",
-        "foot",
-        "wezterm",
-        "org.wezfurlong.wezterm",
-        "ghostty",
-        "com.mitchellh.ghostty",
-        "xterm",
-        "urxvt",
-        "rxvt",
-        "st",
-        "terminator",
-        "tilix",
-        "gnome-terminal-server",
-        "org.gnome.Terminal",
-        "xfce4-terminal",
-        "lxterminal",
-        "qterminal",
-        "cool-retro-term",
-        "contour",
-        "blackbox",
-        "warp-terminal",
-    ];
-    TERMS.iter().any(|t| cls.eq_ignore_ascii_case(t))
-}
+#[cfg(target_os = "linux")]
+mod geom_linux {
+    use super::*;
 
-fn class_spec_matches(cls: &str, spec: &str) -> bool {
-    if cls.is_empty() {
-        return false;
+    fn default_terminal_class(cls: &str) -> bool {
+        const TERMS: &[&str] = &[
+            "kitty", "konsole", "alacritty", "foot", "wezterm", "org.wezfurlong.wezterm",
+            "ghostty", "com.mitchellh.ghostty", "xterm", "urxvt", "rxvt", "st", "terminator",
+            "tilix", "gnome-terminal-server", "org.gnome.Terminal", "xfce4-terminal", "lxterminal",
+            "qterminal", "cool-retro-term", "contour", "blackbox", "warp-terminal",
+        ];
+        TERMS.iter().any(|t| cls.eq_ignore_ascii_case(t))
     }
-    if spec.trim().is_empty() {
-        return default_terminal_class(cls);
-    }
-    spec.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .any(|s| cls.eq_ignore_ascii_case(s))
-}
 
-fn geom_report_matches(rep: &core_ffi::GeomReport) -> bool {
-    if rep.valid == 0 {
-        return false;
-    }
-    let cls = rep.cls_str();
-    let title = rep.title_str();
-    let spec_cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
-    let spec_title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
-    if !class_spec_matches(&cls, &spec_cls) {
-        return false;
-    }
-    if !spec_title.is_empty()
-        && !title
-            .to_ascii_lowercase()
-            .contains(&spec_title.to_ascii_lowercase())
-    {
-        return false;
-    }
-    true
-}
-
-struct GeomTracker {
-    bus: core_ffi::GeomBus,
-    retry_at: Instant,
-    last_report: core_ffi::GeomReport,
-    report_at: Option<Instant>,
-    warned_no_geom: bool,
-}
-
-impl GeomTracker {
-    fn new() -> Self {
-        Self {
-            bus: core_ffi::GeomBus { fd: -1 },
-            retry_at: Instant::now(),
-            last_report: core_ffi::GeomReport::default(),
-            report_at: None,
-            warned_no_geom: false,
+    fn class_spec_matches(cls: &str, spec: &str) -> bool {
+        if cls.is_empty() {
+            return false;
         }
+        if spec.trim().is_empty() {
+            return default_terminal_class(cls);
+        }
+        spec.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .any(|s| cls.eq_ignore_ascii_case(s))
     }
 
-    fn is_following() -> bool {
-        core_ffi::cfg_follow() && core_ffi::cfg_align() == 1
+    fn report_matches(rep: &core_ffi::GeomReport) -> bool {
+        if rep.valid == 0 {
+            return false;
+        }
+        let cls = rep.cls_str();
+        let title = rep.title_str();
+        let spec_cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
+        let spec_title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
+        if !class_spec_matches(&cls, &spec_cls) {
+            return false;
+        }
+        if !spec_title.is_empty()
+            && !title
+                .to_ascii_lowercase()
+                .contains(&spec_title.to_ascii_lowercase())
+        {
+            return false;
+        }
+        true
     }
 
-    fn pump(&mut self, now: Instant) {
-        if self.bus.fd != 1 {
-            if now < self.retry_at {
-                return;
+    pub struct GeomTracker {
+        bus: core_ffi::GeomBus,
+        retry_at: Instant,
+        pub last_report: core_ffi::GeomReport,
+        report_at: Option<Instant>,
+        warned_no_geom: bool,
+    }
+
+    impl GeomTracker {
+        pub fn new() -> Self {
+            Self {
+                bus: core_ffi::GeomBus { fd: -1 },
+                retry_at: Instant::now(),
+                last_report: core_ffi::GeomReport::default(),
+                report_at: None,
+                warned_no_geom: false,
             }
-            self.retry_at = now + Duration::from_secs(5);
-            let ok = unsafe { core_ffi::geomBusConnect(&mut self.bus) };
-            if ok == 0 {
-                if Self::is_following() && self.last_report.valid == 0 && !self.warned_no_geom {
-                    eprintln!(
-                        "chocobar-slint: no terminal geometry ({})",
-                        core_ffi::geom_last_error()
-                    );
-                    self.warned_no_geom = true;
+        }
+
+        pub fn is_following() -> bool {
+            core_ffi::cfg_follow() && core_ffi::cfg_align() == 1
+        }
+
+        pub fn pump(&mut self, now: Instant) {
+            if self.bus.fd != 1 {
+                if now < self.retry_at {
+                    return;
                 }
+                self.retry_at = now + Duration::from_secs(5);
+                let ok = unsafe { core_ffi::geomBusConnect(&mut self.bus) };
+                if ok == 0 {
+                    if Self::is_following() && self.last_report.valid == 0 && !self.warned_no_geom {
+                        eprintln!(
+                            "chocobar-slint: no terminal geometry ({})",
+                            core_ffi::geom_last_error()
+                        );
+                        self.warned_no_geom = true;
+                    }
+                    return;
+                }
+                self.bus.fd = 1;
+                let cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
+                let title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
+                core_ffi::geom_set_filter(&cls, &title);
+            }
+
+            let mut rep = core_ffi::GeomReport::default();
+            let n = unsafe { core_ffi::geomBusPoll(&mut self.bus, &mut rep) };
+            if n < 0 {
+                self.bus.fd = -1;
                 return;
             }
-            self.bus.fd = 1;
-            let cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
-            let title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
-            core_ffi::geom_set_filter(&cls, &title);
+            if n > 0 && report_matches(&rep) {
+                self.last_report = rep;
+                self.report_at = Some(now);
+            }
         }
 
-        let mut rep = core_ffi::GeomReport::default();
-        let n = unsafe { core_ffi::geomBusPoll(&mut self.bus, &mut rep) };
-        if n < 0 {
-            self.bus.fd = -1;
-            return;
+        pub fn fresh_report(&self, now: Instant) -> Option<&core_ffi::GeomReport> {
+            let at = self.report_at?;
+            if self.last_report.valid != 0 && now.duration_since(at) < Duration::from_secs(30) {
+                Some(&self.last_report)
+            } else {
+                None
+            }
         }
-        if n > 0 && geom_report_matches(&rep) {
-            self.last_report = rep;
-            self.report_at = Some(now);
+
+        pub fn invalidate_if_filter_mismatch(&mut self) {
+            if self.last_report.valid != 0 && !report_matches(&self.last_report) {
+                self.last_report.valid = 0;
+                self.report_at = None;
+            }
         }
     }
 
-    fn fresh_report(&self, now: Instant) -> Option<&core_ffi::GeomReport> {
-        let at = self.report_at?;
-        if self.last_report.valid != 0 && now.duration_since(at) < Duration::from_secs(30) {
-            Some(&self.last_report)
-        } else {
-            None
-        }
-    }
-
-    fn invalidate_if_filter_mismatch(&mut self) {
-        if self.last_report.valid != 0 && !geom_report_matches(&self.last_report) {
-            self.last_report.valid = 0;
-            self.report_at = None;
+    impl Drop for GeomTracker {
+        fn drop(&mut self) {
+            if self.bus.fd >= 0 {
+                unsafe { core_ffi::geomBusClose(&mut self.bus) };
+            }
         }
     }
 }
 
-impl Drop for GeomTracker {
-    fn drop(&mut self) {
-        if self.bus.fd >= 0 {
-            unsafe { core_ffi::geomBusClose(&mut self.bus) };
+#[cfg(not(target_os = "linux"))]
+mod geom_stub {
+    use super::*;
+    pub struct GeomTracker;
+    impl GeomTracker {
+        pub fn new() -> Self {
+            Self
         }
+        pub fn pump(&mut self, _now: Instant) {}
+        pub fn invalidate_if_filter_mismatch(&mut self) {}
     }
 }
+
+#[cfg(target_os = "linux")]
+use geom_linux::GeomTracker;
+#[cfg(not(target_os = "linux"))]
+use geom_stub::GeomTracker;
 
 enum ActiveBoard {
     Token {
@@ -226,7 +250,6 @@ enum ActiveBoard {
         dirty_data: Rc<Cell<bool>>,
         pending_close: Rc<Cell<bool>>,
         pending_refresh: Rc<Cell<bool>>,
-        hover_cell: Rc<Cell<i32>>,
         shown_ver: u64,
     },
     Subs {
@@ -247,19 +270,16 @@ impl ActiveBoard {
             ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
         }
     }
-
     fn handle_mut(&mut self) -> &mut BoardHandle {
         match self {
             ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
         }
     }
-
     fn sw(&self) -> &MinimalSoftwareWindow {
         match self {
             ActiveBoard::Token { sw, .. } | ActiveBoard::Subs { sw, .. } => sw,
         }
     }
-
     fn kind(&self) -> i32 {
         match self {
             ActiveBoard::Token { .. } => 1,
@@ -276,52 +296,123 @@ fn bar_height_logical(scale: f64) -> f64 {
     h
 }
 
-fn apply_align(screen_w: i32, scale: f64, geom: &GeomTracker, now: Instant) -> Option<(i32, i32)> {
+#[cfg(target_os = "linux")]
+fn apply_bar_geometry(host: &mut Host, bar: &BarWindow, geom: &GeomTracker, now: Instant) {
+    let scale = host.scale;
+    let min_w_css = bar.get_content_min_width().max(80.0) as f64;
+    let mut w = (min_w_css * scale + 0.5) as i32;
     let align = core_ffi::cfg_align();
-    if !core_ffi::cfg_follow() {
+
+    let aligned = if !core_ffi::cfg_follow() {
         if align == 2 && core_ffi::cfg_width() <= 0 && !core_ffi::cfg_has_x() {
-            return Some((screen_w, 0));
+            Some((host.screen_width(), 0))
+        } else {
+            None
         }
-        return None;
-    }
-    if align == 2 {
-        return Some((screen_w, 0));
-    }
-    if align == 1
+    } else if align == 2 {
+        Some((host.screen_width(), 0))
+    } else if align == 1
         && let Some(rep) = geom.fresh_report(now)
     {
-        return Some((
+        Some((
             (rep.width as f64 * scale + 0.5) as i32,
             (rep.x as f64 * scale + 0.5) as i32,
-        ));
-    }
-    None
-}
+        ))
+    } else {
+        None
+    };
 
-fn bar_y_for(scale: f64, geom: &GeomTracker, now: Instant) -> i32 {
-    if GeomTracker::is_following()
+    if !core_ffi::cfg_follow() && core_ffi::cfg_width() > 0 {
+        w = ((core_ffi::cfg_width() as f64) * scale + 0.5) as i32;
+    } else if let Some((aw, _)) = aligned
+        && aw > w
+    {
+        w = aw;
+    }
+    let h = (bar_height_logical(scale) * scale + 0.5) as i32;
+    host.resize(w, h, core_ffi::cfg_bar_radius() as f64);
+
+    let want_y = if GeomTracker::is_following()
         && let Some(rep) = geom.fresh_report(now)
     {
         let y_log = rep.y - (bar_height_logical(scale) + 0.5) as i32 - core_ffi::cfg_gap();
         if y_log < 0 {
-            return -1;
+            -1
+        } else {
+            (y_log as f64 * scale + 0.5) as i32
         }
-        return (y_log as f64 * scale + 0.5) as i32;
+    } else if !core_ffi::cfg_follow() && core_ffi::cfg_has_y() {
+        (core_ffi::cfg_y() as f64 * scale + 0.5) as i32
+    } else {
+        (core_ffi::cfg_gap() as f64 * scale + 0.5) as i32
+    };
+
+    if want_y < 0 {
+        host.unmap();
+    } else {
+        let want_x = if let Some((_, ax)) = aligned {
+            ax
+        } else if !core_ffi::cfg_follow() && core_ffi::cfg_has_x() {
+            (core_ffi::cfg_x() as f64 * scale + 0.5) as i32
+        } else {
+            (host.screen_width() - host.w) / 2
+        };
+        host.move_to(want_x, want_y);
+        if host.hidden {
+            host.map_and_after_map();
+        }
     }
-    if !core_ffi::cfg_follow() && core_ffi::cfg_has_y() {
-        return (core_ffi::cfg_y() as f64 * scale + 0.5) as i32;
-    }
-    (core_ffi::cfg_gap() as f64 * scale + 0.5) as i32
 }
 
-fn bar_x_for(screen_w: i32, bar_w: i32, scale: f64, geom: &GeomTracker, now: Instant) -> i32 {
-    if let Some((_, ax)) = apply_align(screen_w, scale, geom, now) {
-        return ax;
+#[cfg(target_os = "windows")]
+fn apply_bar_geometry(host: &mut Host, bar: &BarWindow, _geom: &GeomTracker, _now: Instant) {
+    let scale = host.scale;
+    let min_w_css = bar.get_content_min_width().max(80.0) as f64;
+    let mut w = (min_w_css * scale + 0.5) as i32;
+    let h = (bar_height_logical(scale) * scale + 0.5) as i32;
+    let gap = (core_ffi::cfg_gap() as f64 * scale + 0.5) as i32;
+
+    if core_ffi::cfg_follow() {
+        let cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
+        let title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
+        if let Some((tx, ty, tw)) = host.find_target_terminal(&cls, &title) {
+            if tw > w {
+                w = tw;
+            }
+            let want_y = ty - h - gap;
+            if want_y < host.work_area_top() {
+                host.unmap();
+                return;
+            }
+            host.resize(w, h, core_ffi::cfg_bar_radius() as f64);
+            host.move_to(tx, want_y);
+            if host.hidden {
+                host.map_and_after_map();
+            }
+            return;
+        }
     }
-    if !core_ffi::cfg_follow() && core_ffi::cfg_has_x() {
-        return (core_ffi::cfg_x() as f64 * scale + 0.5) as i32;
+
+    if !core_ffi::cfg_follow() && core_ffi::cfg_width() > 0 {
+        w = ((core_ffi::cfg_width() as f64) * scale + 0.5) as i32;
+    } else if core_ffi::cfg_align() == 2 {
+        w = host.screen_width();
     }
-    (screen_w - bar_w) / 2
+    host.resize(w, h, core_ffi::cfg_bar_radius() as f64);
+    let want_x = if !core_ffi::cfg_follow() && core_ffi::cfg_has_x() {
+        (core_ffi::cfg_x() as f64 * scale + 0.5) as i32
+    } else {
+        (host.screen_width() - host.w) / 2
+    };
+    let want_y = if !core_ffi::cfg_follow() && core_ffi::cfg_has_y() {
+        (core_ffi::cfg_y() as f64 * scale + 0.5) as i32
+    } else {
+        gap
+    };
+    host.move_to(want_x, want_y);
+    if host.hidden {
+        host.map_and_after_map();
+    }
 }
 
 fn build_theme() -> ThemeData {
@@ -416,7 +507,7 @@ fn populate_chips(
     bar: &BarWindow,
     icons: &HashMap<i32, (String, f32)>,
     theme: &ThemeData,
-    m: &core_ffi::LinuxMetrics,
+    m: &core_ffi::OsMetrics,
     tok_ready: bool,
     tok_today: i64,
 ) {
@@ -596,19 +687,40 @@ fn populate_chips(
     bar.set_right_chips(ModelRc::new(VecModel::from(right)));
 }
 
+#[cfg(target_os = "linux")]
 fn autostart_enabled() -> Option<bool> {
     let out = Command::new("systemctl")
         .args(["--user", "is-enabled", "chocobar"])
         .output()
         .ok()?;
     let word = String::from_utf8_lossy(&out.stdout);
-    let word = word.split_whitespace().next().unwrap_or("");
-    match word {
+    match word.split_whitespace().next().unwrap_or("") {
         "enabled" | "enabled-runtime" => Some(true),
         "disabled" => Some(false),
         _ => None,
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+fn autostart_enabled() -> Option<bool> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn autostart_toggle() {
+    if let Some(enabled) = autostart_enabled() {
+        let _ = Command::new("systemctl")
+            .args([
+                "--user",
+                if enabled { "disable" } else { "enable" },
+                "chocobar",
+            ])
+            .status();
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn autostart_toggle() {}
 
 fn spawn_detached(prog: &str, arg: Option<&str>) {
     let mut cmd = Command::new(prog);
@@ -621,7 +733,23 @@ fn spawn_detached(prog: &str, arg: Option<&str>) {
     let _ = cmd.spawn();
 }
 
-fn open_menu(host: &X11Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
+fn open_path(target: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd")
+            .args(["/C", "start", "", target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        spawn_detached("xdg-open", Some(target));
+    }
+}
+
+fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
     let tint = parse_hex_color(&core_ffi::cfg_string(cfg_str::TINT), (0xE8, 0xD8, 0xC3));
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
     let div = parse_hex_color(&core_ffi::cfg_string(cfg_str::DIVIDER), (0xD9, 0xCC, 0xB2));
@@ -630,7 +758,7 @@ fn open_menu(host: &X11Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
     let hover_rgb = blend_rgb(tint, pink, 96);
     let start_checked = autostart_enabled().unwrap_or(false);
 
-    let sw = platform::linux_x11::prepare_next_window();
+    let sw = platform::prepare_next_window();
     let Ok(menu_win) = MenuWindow::new() else {
         return MENU_NONE;
     };
@@ -659,8 +787,8 @@ fn open_menu(host: &X11Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
     host.run_popup_menu(at_x, at_y, 158.0, 8.0, &menu_win, &sw)
 }
 
-fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoard {
-    let sw = platform::linux_x11::prepare_next_window();
+fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
+    let sw = platform::prepare_next_window();
     let win = TokenDashWindow::new().expect("create TokenDashWindow");
     win.show().expect("show TokenDashWindow");
 
@@ -668,7 +796,6 @@ fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoar
     let dirty_data = Rc::new(Cell::new(false));
     let pending_close = Rc::new(Cell::new(false));
     let pending_refresh = Rc::new(Cell::new(false));
-    let hover_cell = Rc::new(Cell::new(-1i32));
 
     {
         let c = pending_close.clone();
@@ -688,10 +815,8 @@ fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoar
         });
     }
     {
-        let hc = hover_cell.clone();
         let wweak = win.as_weak();
         win.on_cell_hovered(move |idx| {
-            hc.set(idx);
             if let Some(w) = wweak.upgrade() {
                 w.set_hovered_cell_idx(idx);
                 if idx >= 0 {
@@ -703,7 +828,6 @@ fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoar
                             "{} · {}",
                             cell.date_label, cell.total_label
                         )));
-                        // Place cleanly above the hovered cell in window CSS coords.
                         // Main layout: padT(12) + titlebar(33) + gap(11) + stats(52) + gap(11) + gridY(44).
                         let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 52.0;
                         let ty = 12.0 + 33.0 + 11.0 + 52.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
@@ -719,14 +843,15 @@ fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoar
         });
     }
 
-    let w_css = core_ffi::cfg_dash_w();
-    let h_css = core_ffi::cfg_dash_h();
     let shown_ver = core_ffi::tok_data_version();
     boards::populate_token_dash(&win, -1, last_scan_epoch, false);
 
-    let mut handle = host.open_board("Token Usage", "chocobar-dash", w_css, h_css);
-    // Render once while unmapped so Slint flushes layout before measuring content_height;
-    // then fit, centre on the fitted height (Linux v1.6.10), re-render if needed, and map.
+    let mut handle = host.open_board(
+        "Token Usage",
+        "chocobar-dash",
+        core_ffi::cfg_dash_w(),
+        core_ffi::cfg_dash_h(),
+    );
     host.board_present_slint(&mut handle, &sw);
     let fit_h = win.get_content_height().max(260.0) as f64;
     let prev_h = handle.h;
@@ -744,13 +869,12 @@ fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoar
         dirty_data,
         pending_close,
         pending_refresh,
-        hover_cell,
         shown_ver,
     }
 }
 
-fn open_subs_board(host: &X11Host) -> ActiveBoard {
-    let sw = platform::linux_x11::prepare_next_window();
+fn open_subs_board(host: &Host) -> ActiveBoard {
+    let sw = platform::prepare_next_window();
     let win = SubsBoardWindow::new().expect("create SubsBoardWindow");
     win.show().expect("show SubsBoardWindow");
 
@@ -765,12 +889,15 @@ fn open_subs_board(host: &X11Host) -> ActiveBoard {
         win.on_refresh_clicked(move || r.set(true));
     }
 
-    let w_css = core_ffi::cfg_subs_w();
-    let h_css = core_ffi::cfg_subs_h();
     let shown_epoch = core_ffi::subs_fetched_epoch_ms();
     boards::populate_subs_board(&win, false);
 
-    let mut handle = host.open_board("Subscriptions", "chocobar-subs", w_css, h_css);
+    let mut handle = host.open_board(
+        "Subscriptions",
+        "chocobar-subs",
+        core_ffi::cfg_subs_w(),
+        core_ffi::cfg_subs_h(),
+    );
     host.board_present_slint(&mut handle, &sw);
     let fit_h = win.get_content_height().max(220.0) as f64;
     let prev_h = handle.h;
@@ -795,8 +922,8 @@ fn open_subs_board(host: &X11Host) -> ActiveBoard {
 fn toggle_board(
     active: &mut Option<ActiveBoard>,
     kind: i32,
-    host: &X11Host,
-    last_scan_epoch: libc::time_t,
+    host: &Host,
+    last_scan_epoch: i64,
 ) {
     if let Some(cur) = active.take() {
         let same = cur.kind() == kind;
@@ -818,9 +945,12 @@ fn reload_config(cfg_path: &str, geom: &mut GeomTracker) -> Option<FileId> {
     let before = file_id(cfg_path);
     core_ffi::load_config(cfg_path);
     core_ffi::subs_set_rotate_sec(core_ffi::cfg_subs_rotate_sec());
-    let cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
-    let title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
-    core_ffi::geom_set_filter(&cls, &title);
+    #[cfg(target_os = "linux")]
+    {
+        let cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
+        let title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
+        core_ffi::geom_set_filter(&cls, &title);
+    }
     geom.invalidate_if_filter_mismatch();
     let after = file_id(cfg_path);
     if before == after { after } else { before }
@@ -859,6 +989,7 @@ fn main() {
         i += 1;
     }
 
+    #[cfg(target_os = "linux")]
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
@@ -869,33 +1000,25 @@ fn main() {
     let mut cfg_id = reload_config(&cfg_path, &mut geom);
     core_ffi::subs_start();
 
+    #[cfg(target_os = "linux")]
     if env::var_os("CHOCOBAR_NO_SELFHEAL").is_none() {
         core_ffi::kwin_self_heal();
     }
 
-    if let Err(e) = platform::linux_x11::install_platform() {
+    if let Err(e) = platform::install_platform() {
         eprintln!("chocobar-slint: failed to install Slint platform: {e}");
         std::process::exit(1);
     }
 
     let icons: HashMap<i32, (String, f32)> = [
-        SVG_BOW,
-        SVG_DIAMOND,
-        SVG_GAUGE,
-        SVG_CLOCK,
-        SVG_GPU,
-        SVG_CPU,
-        SVG_TEMP,
-        SVG_RAM,
-        SVG_VOL,
-        SVG_MUTE,
-        SVG_BAT,
+        SVG_BOW, SVG_DIAMOND, SVG_GAUGE, SVG_CLOCK, SVG_GPU, SVG_CPU, SVG_TEMP, SVG_RAM, SVG_VOL,
+        SVG_MUTE, SVG_BAT,
     ]
     .into_iter()
     .map(|id| (id, core_ffi::svg_icon_commands(id)))
     .collect();
 
-    let bar_sw = platform::linux_x11::prepare_next_window();
+    let bar_sw = platform::prepare_next_window();
     let bar = BarWindow::new().expect("create Slint BarWindow");
     bar.show().expect("show Slint BarWindow");
 
@@ -928,12 +1051,12 @@ fn main() {
     let mut tok_ready = false;
     let mut tok_today = -1i64;
     let mut last_scan: Option<Instant> = None;
-    let mut last_scan_epoch: libc::time_t = 0;
+    let mut last_scan_epoch: i64 = 0;
 
     let scan_if_due = |now: Instant,
                        force: bool,
                        last_scan: &mut Option<Instant>,
-                       last_scan_epoch: &mut libc::time_t,
+                       last_scan_epoch: &mut i64,
                        tok_ready: &mut bool,
                        tok_today: &mut i64| {
         let sec = core_ffi::cfg_rescan_sec().max(1) as u64;
@@ -946,14 +1069,13 @@ fn main() {
         }
         core_ffi::scan_tokens();
         *last_scan = Some(now);
-        *last_scan_epoch = unsafe { libc::time(std::ptr::null_mut()) };
+        *last_scan_epoch = core_ffi::now_sec();
         *tok_ready = true;
         *tok_today = core_ffi::tok_today();
     };
 
-    let now = Instant::now();
     scan_if_due(
-        now,
+        Instant::now(),
         true,
         &mut last_scan,
         &mut last_scan_epoch,
@@ -964,7 +1086,7 @@ fn main() {
     bar.set_theme(theme.clone());
     populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
 
-    let mut host = match X11Host::open(400, 30) {
+    let mut host = match Host::open(400, 30) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("chocobar-slint: {e}");
@@ -972,7 +1094,7 @@ fn main() {
         }
     };
 
-    let scale = host.scale;
+    #[cfg(target_os = "linux")]
     if GeomTracker::is_following() {
         for _ in 0..70 {
             geom.pump(Instant::now());
@@ -983,37 +1105,10 @@ fn main() {
         }
     }
 
-    let update_geometry = |host: &mut X11Host, bar: &BarWindow, geom: &GeomTracker, now: Instant| {
-        let scale = host.scale;
-        let min_w_css = bar.get_content_min_width().max(80.0) as f64;
-        let mut w = (min_w_css * scale + 0.5) as i32;
-        if !core_ffi::cfg_follow() && core_ffi::cfg_width() > 0 {
-            w = ((core_ffi::cfg_width() as f64) * scale + 0.5) as i32;
-        } else if let Some((aw, _)) = apply_align(host.screen_width(), scale, geom, now)
-            && aw > w
-        {
-            w = aw;
-        }
-        let h = (bar_height_logical(scale) * scale + 0.5) as i32;
-        let rad = core_ffi::cfg_bar_radius() as f64;
-        host.resize(w, h, rad);
-
-        let want_y = bar_y_for(scale, geom, now);
-        if want_y < 0 {
-            host.unmap();
-        } else {
-            let want_x = bar_x_for(host.screen_width(), host.w, scale, geom, now);
-            host.move_to(want_x, want_y);
-            if host.hidden {
-                host.map_and_after_map();
-            }
-        }
-    };
-
     bar_sw.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
-        scale_factor: scale as f32,
+        scale_factor: host.scale as f32,
     });
-    update_geometry(&mut host, &bar, &geom, Instant::now());
+    apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
     if !host.hidden {
         host.map_and_after_map();
     }
@@ -1025,9 +1120,8 @@ fn main() {
         toggle_board(&mut active_board, startup_board, &host, last_scan_epoch);
     }
 
-    let wm_delete_atom = unsafe {
-        x11::xlib::XInternAtom(host.dpy, c"WM_DELETE_WINDOW".as_ptr(), 0)
-    };
+    #[cfg(target_os = "linux")]
+    let wm_delete_atom = unsafe { x11::xlib::XInternAtom(host.dpy, c"WM_DELETE_WINDOW".as_ptr(), 0) };
     let mut events = Vec::new();
     let mut swallow_release = false;
     let mut last_tick = Instant::now();
@@ -1040,7 +1134,11 @@ fn main() {
             .as_millis()
             .min(1000) as i32;
 
+        #[cfg(target_os = "linux")]
         let board_key = active_board.as_ref().map(|b| (b.handle().win, wm_delete_atom));
+        #[cfg(not(target_os = "linux"))]
+        let board_key = active_board.as_ref().map(|b| b.handle().win);
+
         host.wait_or_drain_routed(wait_ms, board_key, &mut events);
 
         let mut need_bar_paint = false;
@@ -1058,7 +1156,6 @@ fn main() {
                         BoardEvent::Expose => need_board_paint = true,
                         BoardEvent::CloseRequested => close_board_now = true,
                         BoardEvent::KeyPress { keysym } => {
-                            // XK_Escape (0xff1b) or XK_q (0x71)
                             if keysym == 0xff1b || keysym == 0x71 {
                                 close_board_now = true;
                             }
@@ -1074,18 +1171,13 @@ fn main() {
                             if board.handle().dragging {
                                 host.board_drag_move(board.handle_mut(), x_root, y_root);
                             } else {
-                                platform::linux_x11::dispatch_pointer_move(
-                                    board.sw(),
-                                    host.scale,
-                                    x,
-                                    y,
-                                );
+                                platform::dispatch_pointer_move(board.sw(), host.scale, x, y);
                                 need_board_paint = true;
                             }
                         }
                         BoardEvent::Leave => {
                             if !board.handle().dragging {
-                                platform::linux_x11::dispatch_pointer_exit(board.sw());
+                                platform::dispatch_pointer_exit(board.sw());
                                 need_board_paint = true;
                             }
                         }
@@ -1102,12 +1194,7 @@ fn main() {
                                 if y < tb_px && x < right_btns_x {
                                     host.board_begin_drag(board.handle_mut(), x_root, y_root);
                                 } else {
-                                    platform::linux_x11::dispatch_pointer_press(
-                                        board.sw(),
-                                        host.scale,
-                                        x,
-                                        y,
-                                    );
+                                    platform::dispatch_pointer_press(board.sw(), host.scale, x, y);
                                     need_board_paint = true;
                                 }
                             }
@@ -1117,7 +1204,7 @@ fn main() {
                                 if board.handle().dragging {
                                     host.board_end_drag(board.handle_mut());
                                 } else {
-                                    platform::linux_x11::dispatch_pointer_release(
+                                    platform::dispatch_pointer_release(
                                         board.sw(),
                                         host.scale,
                                         x,
@@ -1139,7 +1226,7 @@ fn main() {
                     }
                     BarEvent::Motion { x, y } => {
                         let prev_h = hovered_id.get();
-                        platform::linux_x11::dispatch_pointer_move(&bar_sw, host.scale, x, y);
+                        platform::dispatch_pointer_move(&bar_sw, host.scale, x, y);
                         let cur_h = hovered_id.get();
                         host.set_cursor_hand(cur_h >= 0);
                         if cur_h != prev_h {
@@ -1148,7 +1235,7 @@ fn main() {
                     }
                     BarEvent::Leave => {
                         let prev_h = hovered_id.get();
-                        platform::linux_x11::dispatch_pointer_exit(&bar_sw);
+                        platform::dispatch_pointer_exit(&bar_sw);
                         hovered_id.set(-1);
                         bar.set_hovered_chip_id(-1);
                         host.set_cursor_hand(false);
@@ -1159,7 +1246,7 @@ fn main() {
                     BarEvent::ButtonPress { button, x, y } => {
                         swallow_release = false;
                         if button == 1 {
-                            platform::linux_x11::dispatch_pointer_left(&bar_sw, host.scale, x, y);
+                            platform::dispatch_pointer_left(&bar_sw, host.scale, x, y);
                             let hit = pending_click.replace(-1);
                             if hit == SVG_BOW {
                                 let path = core_ffi::cfg_string(cfg_str::PET_PATH);
@@ -1193,37 +1280,31 @@ fn main() {
                                 MENU_DISMISSED_BY_PRESS => swallow_release = true,
                                 MENU_TOKEN_DASH => pending_board_toggle = 1,
                                 MENU_SUBS_DASH => pending_board_toggle = 2,
-                                MENU_AUTO_START => {
-                                    if let Some(enabled) = autostart_enabled() {
-                                        let _ = Command::new("systemctl")
-                                            .args([
-                                                "--user",
-                                                if enabled { "disable" } else { "enable" },
-                                                "chocobar",
-                                            ])
-                                            .status();
-                                    }
-                                }
+                                MENU_AUTO_START => autostart_toggle(),
                                 MENU_EDIT => {
-                                    let ed = env::var("EDITOR").unwrap_or_else(|_| "xdg-open".into());
-                                    spawn_detached(&ed, Some(&cfg_path));
+                                    #[cfg(not(target_os = "windows"))]
+                                    {
+                                        if let Ok(ed) = env::var("EDITOR")
+                                            && !ed.is_empty()
+                                        {
+                                            spawn_detached(&ed, Some(&cfg_path));
+                                        } else {
+                                            open_path(&cfg_path);
+                                        }
+                                    }
+                                    #[cfg(target_os = "windows")]
+                                    open_path(&cfg_path);
                                 }
-                                MENU_OPEN_DIR => {
-                                    let dir = config_dir_of(&cfg_path);
-                                    spawn_detached("xdg-open", Some(&dir));
-                                }
+                                MENU_OPEN_DIR => open_path(&config_dir_of(&cfg_path)),
                                 MENU_UPDATES => {
-                                    spawn_detached(
-                                        "xdg-open",
-                                        Some("https://github.com/mnsky-tyan/chocobar/releases/latest"),
-                                    );
+                                    open_path("https://github.com/mnsky-tyan/chocobar/releases/latest");
                                 }
                                 MENU_RELOAD => {
                                     cfg_id = reload_config(&cfg_path, &mut geom);
                                     theme = build_theme();
                                     bar.set_theme(theme.clone());
                                     populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
-                                    update_geometry(&mut host, &bar, &geom, Instant::now());
+                                    apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
                                     need_board_paint = true;
                                 }
                                 MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
@@ -1236,7 +1317,6 @@ fn main() {
             }
         }
 
-        // Process board callbacks (close / refresh / heatmap day selection).
         if let Some(board) = active_board.as_mut() {
             match board {
                 ActiveBoard::Token {
@@ -1246,7 +1326,6 @@ fn main() {
                     dirty_data,
                     pending_close,
                     pending_refresh,
-                    hover_cell,
                     shown_ver,
                     ..
                 } => {
@@ -1274,7 +1353,6 @@ fn main() {
                         host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
                         need_board_paint = true;
                     }
-                    let _ = hover_cell.get();
                 }
                 ActiveBoard::Subs {
                     handle,
@@ -1355,7 +1433,7 @@ fn main() {
                 &mut tok_today,
             );
             populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
-            update_geometry(&mut host, &bar, &geom, now);
+            apply_bar_geometry(&mut host, &bar, &geom, now);
             need_bar_paint = true;
         }
 
