@@ -151,11 +151,11 @@ jobs:
         run: |
           set -euo pipefail
           ls -lR dist
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --prerelease \
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease \
               --title "Chocobar $GITHUB_REF_NAME (Slint unified UI preview)" \
               --notes "Side-by-side Slint unified UI pre-release over the shared Chocobar C core. Leaves v1.6.10 as releases/latest. Includes Linux (x86_64 glibc), Windows (x86_64 MSVC GUI exe), and macOS (x86_64 signed Chocobar.app zip, LSUIElement=true)."
-          gh release upload "$GITHUB_REF_NAME" \
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             dist/chocobar-linux-slint/chocobar-linux-slint \
             dist/chocobar-windows-slint/chocobar-windows-slint.exe \
             dist/chocobar-macos-slint/Chocobar-macos-slint.zip \
