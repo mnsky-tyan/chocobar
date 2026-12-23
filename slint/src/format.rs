@@ -121,6 +121,143 @@ pub fn resolve_font_family(cfg_stack: &str) -> String {
     first.to_string()
 }
 
+/// HSL (h in 0..360, s/l in 0..1) to sRGB bytes, matching `linux/src/dash.c`.
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let mut hp = (h % 360.0) / 60.0;
+    if hp < 0.0 {
+        hp += 6.0;
+    }
+    let x = c * (1.0 - ((hp % 2.0) - 1.0).abs());
+    let (r, g, b) = if hp < 1.0 {
+        (c, x, 0.0)
+    } else if hp < 2.0 {
+        (x, c, 0.0)
+    } else if hp < 3.0 {
+        (0.0, c, x)
+    } else if hp < 4.0 {
+        (0.0, x, c)
+    } else if hp < 5.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let m = l - c / 2.0;
+    (
+        ((r + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+/// Stable FNV-1a + golden-angle ink per app/model key (taken from Linux v1.6.10).
+pub fn key_color(key: &str) -> (u8, u8, u8) {
+    let mut h: u64 = 1469598103934665603;
+    for byte in key.bytes() {
+        let c = byte.to_ascii_lowercase();
+        h ^= c as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    let hue = ((h % 1_000_003) as f64 * 137.50776405) % 360.0;
+    let sat = if ((h >> 40) & 1) != 0 { 0.68 } else { 0.54 };
+    let lig = 0.46 + 0.09 * ((h >> 41) % 3) as f64;
+    hsl_to_rgb(hue, sat, lig)
+}
+
+/// Per-app named palette from Windows `p_ui.c`, falling back to `key_color`.
+pub fn app_dot_color(app: &str, pink_deep: (u8, u8, u8), yellow: (u8, u8, u8)) -> (u8, u8, u8) {
+    match app {
+        "zcode" => pink_deep,
+        "zai" => yellow,
+        "opencode" => (0x7F, 0xA8, 0xA0),
+        "mimo" => (0xB7, 0x9C, 0xE0),
+        "pi" => (0x8F, 0xA8, 0xD4),
+        _ => key_color(app),
+    }
+}
+
+/// Soft wash blend of row color into card background (24% tint keeps dark text crisp).
+pub fn row_wash_color(card_bg: (u8, u8, u8), ink: (u8, u8, u8)) -> (u8, u8, u8) {
+    blend_rgb(card_bg, ink, 62) // ~24%
+}
+
+/// Local `HH:MM:SS` timestamp for dashboard and subscription footers.
+pub fn fmt_hms(epoch_sec: libc::time_t) -> String {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::localtime_r(&epoch_sec, &mut tm);
+    }
+    format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+/// Format `wallNowLocalMs()` (already shifted to local wall-clock time by `p_utils.c`).
+pub fn fmt_hms_local_ms(local_epoch_ms: i64) -> String {
+    let sec = (local_epoch_ms / 1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::gmtime_r(&sec, &mut tm);
+    }
+    format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
+}
+
+/// Local `YYYY-MM-DD` date string and month index for `now - days_back * 86400`.
+pub fn local_date_for_days_back(now: libc::time_t, days_back: i32) -> (String, usize, i32) {
+    let ts = now - (days_back as libc::time_t) * 86400;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::localtime_r(&ts, &mut tm);
+    }
+    let label = format!(
+        "{:04}-{:02}-{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday
+    );
+    (label, tm.tm_mon.clamp(0, 11) as usize, tm.tm_wday)
+}
+
+pub const MONTH_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Relative reset countdown matching `native/src/p_ui.c` and `linux/src/subs.c`.
+pub fn fmt_reset_countdown(reset_epoch_ms: i64) -> String {
+    if reset_epoch_ms <= 0 {
+        return "reset \u{2014}".to_string();
+    }
+    let now_ms = unsafe { libc::time(std::ptr::null_mut()) as i64 } * 1000;
+    let delta = reset_epoch_ms - now_ms;
+    if delta <= 0 {
+        return "reset now".to_string();
+    }
+    let h = delta / 3_600_000;
+    let m = (delta % 3_600_000) / 60_000;
+    let d = h / 24;
+    if d >= 1 {
+        format!("reset in {d}d {}h", h % 24)
+    } else if h >= 1 {
+        format!("reset in {h}h {m}m")
+    } else {
+        format!("reset in {m}m")
+    }
+}
+
+/// SVG arc path commands in an 80x80 viewBox (center 40,40, radius 30) starting at 12 o'clock.
+pub fn donut_arc_commands(pct_rem: i32) -> String {
+    let p = pct_rem.clamp(0, 100) as f64;
+    if p <= 0.1 {
+        return String::new();
+    }
+    if p >= 99.9 {
+        return "M 40 10 A 30 30 0 1 1 40 70 A 30 30 0 1 1 40 10".to_string();
+    }
+    let angle = (p / 100.0) * std::f64::consts::TAU;
+    let ex = 40.0 + 30.0 * angle.sin();
+    let ey = 40.0 - 30.0 * angle.cos();
+    let large = if p > 50.0 { 1 } else { 0 };
+    format!("M 40 10 A 30 30 0 {large} 1 {ex:.2} {ey:.2}")
+}
+
 // Menu IDs kept identical to native/src/p_ui.c and linux/src/menu.h.
 pub const MENU_NONE: i32 = 0;
 pub const MENU_DISMISSED_BY_PRESS: i32 = -2;

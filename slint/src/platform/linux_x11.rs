@@ -181,6 +181,38 @@ pub enum BarEvent {
     Configure { w: i32, h: i32 },
 }
 
+pub enum BoardEvent {
+    Expose,
+    CloseRequested,
+    ButtonPress { button: u32, x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonRelease { button: u32, x: i32, y: i32 },
+    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    Leave,
+    KeyPress { keysym: u32 },
+    Configure { w: i32, h: i32 },
+}
+
+pub enum RoutedEvent {
+    Bar(BarEvent),
+    Board(BoardEvent),
+}
+
+pub struct BoardHandle {
+    pub win: xlib::Window,
+    gc: xlib::GC,
+    region: xfixes::XserverRegion,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub dragging: bool,
+    drag_dx: i32,
+    drag_dy: i32,
+    #[allow(dead_code)]
+    wm_delete: xlib::Atom,
+    pixels: Vec<BgraPremul>,
+}
+
 pub struct X11Host {
     pub dpy: *mut xlib::Display,
     pub screen: c_int,
@@ -537,7 +569,303 @@ impl X11Host {
         );
     }
 
-    pub fn wait_or_drain(&self, timeout_ms: i32, out: &mut Vec<BarEvent>) {
+    pub fn screen_height(&self) -> i32 {
+        unsafe { xlib::XDisplayHeight(self.dpy, self.screen) }
+    }
+
+    pub fn open_board(&self, title: &str, res_name: &str, w_css: i32, h_css: i32) -> BoardHandle {
+        let w = (w_css as f64 * self.scale + 0.5).max(320.0) as i32;
+        let h = (h_css as f64 * self.scale + 0.5).max(200.0) as i32;
+        let x = ((self.screen_width() - w) / 2).max(0);
+        let y = ((self.screen_height() - h) / 2).max(0);
+
+        unsafe {
+            let mut swa: xlib::XSetWindowAttributes = mem::zeroed();
+            swa.background_pixel = 0;
+            swa.border_pixel = 0;
+            swa.colormap = self.cmap;
+            swa.event_mask = xlib::ExposureMask
+                | xlib::ButtonPressMask
+                | xlib::ButtonReleaseMask
+                | xlib::PointerMotionMask
+                | xlib::ButtonMotionMask
+                | xlib::LeaveWindowMask
+                | xlib::KeyPressMask
+                | xlib::StructureNotifyMask;
+
+            let win = xlib::XCreateWindow(
+                self.dpy,
+                self.root,
+                x,
+                y,
+                w as c_uint,
+                h as c_uint,
+                0,
+                32,
+                xlib::InputOutput as c_uint,
+                self.visual,
+                xlib::CWBackPixel | xlib::CWBorderPixel | xlib::CWColormap | xlib::CWEventMask,
+                &mut swa,
+            );
+
+            // Managed popup (NOT BELOW, NOT override-redirect): coverable, draggable, keyboard focusable.
+            let wm_state = intern(self.dpy, "_NET_WM_STATE");
+            let states = [
+                intern(self.dpy, "_NET_WM_STATE_SKIP_TASKBAR"),
+                intern(self.dpy, "_NET_WM_STATE_SKIP_PAGER"),
+                intern(self.dpy, "_NET_WM_STATE_STICKY"),
+            ];
+            xlib::XChangeProperty(
+                self.dpy,
+                win,
+                wm_state,
+                xlib::XA_ATOM,
+                32,
+                xlib::PropModeReplace,
+                states.as_ptr() as *const c_uchar,
+                states.len() as c_int,
+            );
+
+            let mh = MotifHints {
+                flags: 2,
+                functions: 0,
+                decorations: 0,
+                input_mode: 0,
+                status: 0,
+            };
+            let motif_atom = intern(self.dpy, "_MOTIF_WM_HINTS");
+            xlib::XChangeProperty(
+                self.dpy,
+                win,
+                motif_atom,
+                motif_atom,
+                32,
+                xlib::PropModeReplace,
+                &mh as *const MotifHints as *const c_uchar,
+                5,
+            );
+
+            let wm_type = intern(self.dpy, "_NET_WM_WINDOW_TYPE");
+            let type_normal = intern(self.dpy, "_NET_WM_WINDOW_TYPE_NORMAL");
+            xlib::XChangeProperty(
+                self.dpy,
+                win,
+                wm_type,
+                xlib::XA_ATOM,
+                32,
+                xlib::PropModeReplace,
+                &type_normal as *const xlib::Atom as *const c_uchar,
+                1,
+            );
+
+            // Register WM_DELETE_WINDOW so closing a board never falls back to XKillClient.
+            let mut wm_delete = intern(self.dpy, "WM_DELETE_WINDOW");
+            xlib::XSetWMProtocols(self.dpy, win, &mut wm_delete, 1);
+
+            let cname = CString::new(title).unwrap();
+            xlib::XStoreName(self.dpy, win, cname.as_ptr());
+            let mut cls_hint = xlib::XClassHint {
+                res_name: CString::new(res_name).unwrap().into_raw(),
+                res_class: CString::new("Chocobar").unwrap().into_raw(),
+            };
+            xlib::XSetClassHint(self.dpy, win, &mut cls_hint);
+            drop(CString::from_raw(cls_hint.res_name));
+            drop(CString::from_raw(cls_hint.res_class));
+
+            let mut sh: xlib::XSizeHints = mem::zeroed();
+            sh.flags = xlib::USPosition | xlib::PPosition | xlib::USSize | xlib::PSize;
+            sh.x = x;
+            sh.y = y;
+            sh.width = w;
+            sh.height = h;
+            xlib::XSetWMNormalHints(self.dpy, win, &mut sh);
+
+            if self.cur_arrow != 0 {
+                xlib::XDefineCursor(self.dpy, win, self.cur_arrow);
+            }
+            let gc = xlib::XCreateGC(self.dpy, win, 0, ptr::null_mut());
+
+            BoardHandle {
+                win,
+                gc,
+                region: 0,
+                x,
+                y,
+                w,
+                h,
+                dragging: false,
+                drag_dx: 0,
+                drag_dy: 0,
+                wm_delete,
+                pixels: vec![BgraPremul::default(); (w * h) as usize],
+            }
+        }
+    }
+
+    pub fn board_apply_shape(&self, b: &mut BoardHandle, radius_css: f64) {
+        let mut r = radius_css * self.scale;
+        r = r.clamp(0.0, b.h as f64 / 2.0);
+        let rects = rounded_rect_scanlines(b.w, b.h, r, 80);
+        unsafe {
+            if b.region != 0 {
+                xfixes::XFixesDestroyRegion(self.dpy, b.region);
+            }
+            b.region = xfixes::XFixesCreateRegion(
+                self.dpy,
+                rects.as_ptr() as *mut xlib::XRectangle,
+                rects.len() as c_int,
+            );
+            // ShapeInput (2): unclipped smooth anti-aliased corners + click-through.
+            xfixes::XFixesSetWindowShapeRegion(self.dpy, b.win, 2, 0, 0, b.region);
+        }
+    }
+
+    pub fn board_fit_and_center(&self, b: &mut BoardHandle, h_css: f64, radius_css: f64, recenter: bool) {
+        let max_h = (self.screen_height() - 40).max(200);
+        let new_h = ((h_css * self.scale + 0.5) as i32).clamp(180, max_h);
+        if new_h != b.h {
+            b.h = new_h;
+            b.pixels.resize((b.w * b.h) as usize, BgraPremul::default());
+            unsafe {
+                xlib::XResizeWindow(self.dpy, b.win, b.w as c_uint, b.h as c_uint);
+            }
+        }
+        if recenter {
+            b.x = ((self.screen_width() - b.w) / 2).max(0);
+            b.y = ((self.screen_height() - b.h) / 2).max(0);
+            unsafe {
+                let mut sh: xlib::XSizeHints = mem::zeroed();
+                sh.flags = xlib::USPosition | xlib::PPosition | xlib::USSize | xlib::PSize;
+                sh.x = b.x;
+                sh.y = b.y;
+                sh.width = b.w;
+                sh.height = b.h;
+                xlib::XSetWMNormalHints(self.dpy, b.win, &mut sh);
+                xlib::XMoveWindow(self.dpy, b.win, b.x, b.y);
+            }
+        }
+        self.board_apply_shape(b, radius_css);
+    }
+
+    pub fn board_sync_size(&self, b: &mut BoardHandle, w: i32, h: i32, radius_css: f64) {
+        let w = w.max(1);
+        let h = h.max(1);
+        if w == b.w && h == b.h {
+            return;
+        }
+        b.w = w;
+        b.h = h;
+        b.pixels.resize((w * h) as usize, BgraPremul::default());
+        self.board_apply_shape(b, radius_css);
+    }
+
+    pub fn board_map(&self, b: &BoardHandle) {
+        unsafe {
+            xlib::XMapRaised(self.dpy, b.win);
+            xlib::XFlush(self.dpy);
+            let mut cm: xlib::XEvent = mem::zeroed();
+            cm.client_message.type_ = xlib::ClientMessage;
+            cm.client_message.window = b.win;
+            cm.client_message.message_type = intern(self.dpy, "_NET_WM_DESKTOP");
+            cm.client_message.format = 32;
+            cm.client_message.data.set_long(0, 0xFFFF_FFFFu32 as c_long);
+            cm.client_message.data.set_long(1, 1);
+            xlib::XSendEvent(
+                self.dpy,
+                self.root,
+                xlib::False,
+                xlib::SubstructureNotifyMask | xlib::SubstructureRedirectMask,
+                &mut cm,
+            );
+            xlib::XSetInputFocus(self.dpy, b.win, xlib::RevertToParent, xlib::CurrentTime);
+            xlib::XFlush(self.dpy);
+        }
+    }
+
+    pub fn board_begin_drag(&self, b: &mut BoardHandle, x_root: i32, y_root: i32) {
+        b.dragging = true;
+        b.drag_dx = x_root - b.x;
+        b.drag_dy = y_root - b.y;
+        unsafe {
+            xlib::XGrabPointer(
+                self.dpy,
+                b.win,
+                xlib::True,
+                (xlib::ButtonReleaseMask | xlib::PointerMotionMask | xlib::ButtonMotionMask) as c_uint,
+                xlib::GrabModeAsync,
+                xlib::GrabModeAsync,
+                0,
+                self.cur_arrow,
+                xlib::CurrentTime,
+            );
+        }
+    }
+
+    pub fn board_drag_move(&self, b: &mut BoardHandle, x_root: i32, y_root: i32) {
+        if !b.dragging {
+            return;
+        }
+        b.x = x_root - b.drag_dx;
+        b.y = y_root - b.drag_dy;
+        unsafe {
+            xlib::XMoveWindow(self.dpy, b.win, b.x, b.y);
+            xlib::XFlush(self.dpy);
+        }
+    }
+
+    pub fn board_end_drag(&self, b: &mut BoardHandle) {
+        if !b.dragging {
+            return;
+        }
+        b.dragging = false;
+        unsafe {
+            xlib::XUngrabPointer(self.dpy, xlib::CurrentTime);
+            xlib::XFlush(self.dpy);
+        }
+    }
+
+    pub fn board_present_slint(&self, b: &mut BoardHandle, sw: &MinimalSoftwareWindow) {
+        sw.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: self.scale as f32,
+        });
+        sw.set_size(PhysicalSize::new(b.w as u32, b.h as u32));
+        let needed = (b.w as usize) * (b.h as usize);
+        if b.pixels.len() != needed {
+            b.pixels.resize(needed, BgraPremul::default());
+        }
+        b.pixels.fill(BgraPremul::default());
+        sw.request_redraw();
+        let w_usize = b.w as usize;
+        sw.draw_if_needed(|renderer| {
+            renderer.render(&mut b.pixels, w_usize);
+        });
+        put_bgra_image(self.dpy, b.win, b.gc, self.visual, b.w, b.h, &mut b.pixels);
+    }
+
+    pub fn close_board(&self, b: BoardHandle) {
+        if b.dragging {
+            unsafe {
+                xlib::XUngrabPointer(self.dpy, xlib::CurrentTime);
+            }
+        }
+        unsafe {
+            if b.region != 0 {
+                xfixes::XFixesDestroyRegion(self.dpy, b.region);
+            }
+            if !b.gc.is_null() {
+                xlib::XFreeGC(self.dpy, b.gc);
+            }
+            xlib::XDestroyWindow(self.dpy, b.win);
+            xlib::XFlush(self.dpy);
+        }
+    }
+
+    pub fn wait_or_drain_routed(
+        &self,
+        timeout_ms: i32,
+        board_win: Option<(xlib::Window, xlib::Atom)>,
+        out: &mut Vec<RoutedEvent>,
+    ) {
         out.clear();
         unsafe {
             let pending = xlib::XPending(self.dpy);
@@ -553,31 +881,85 @@ impl X11Host {
                 let mut ev: MaybeUninit<xlib::XEvent> = MaybeUninit::uninit();
                 xlib::XNextEvent(self.dpy, ev.as_mut_ptr());
                 let ev = ev.assume_init();
+                let ev_win = ev.any.window;
+                if let Some((bw, wm_del)) = board_win
+                    && ev_win == bw
+                {
+                    match ev.get_type() {
+                        xlib::Expose => {
+                            if ev.expose.count == 0 {
+                                out.push(RoutedEvent::Board(BoardEvent::Expose));
+                            }
+                        }
+                        xlib::ClientMessage => {
+                            if ev.client_message.data.get_long(0) as xlib::Atom == wm_del {
+                                out.push(RoutedEvent::Board(BoardEvent::CloseRequested));
+                            }
+                        }
+                        xlib::ButtonPress => out.push(RoutedEvent::Board(BoardEvent::ButtonPress {
+                            button: ev.button.button,
+                            x: ev.button.x,
+                            y: ev.button.y,
+                            x_root: ev.button.x_root,
+                            y_root: ev.button.y_root,
+                        })),
+                        xlib::ButtonRelease => {
+                            out.push(RoutedEvent::Board(BoardEvent::ButtonRelease {
+                                button: ev.button.button,
+                                x: ev.button.x,
+                                y: ev.button.y,
+                            }))
+                        }
+                        xlib::MotionNotify => out.push(RoutedEvent::Board(BoardEvent::Motion {
+                            x: ev.motion.x,
+                            y: ev.motion.y,
+                            x_root: ev.motion.x_root,
+                            y_root: ev.motion.y_root,
+                        })),
+                        xlib::LeaveNotify => out.push(RoutedEvent::Board(BoardEvent::Leave)),
+                        xlib::KeyPress => {
+                            let mut ke = ev.key;
+                            let ks = xlib::XLookupKeysym(&mut ke, 0) as u32;
+                            out.push(RoutedEvent::Board(BoardEvent::KeyPress { keysym: ks }));
+                        }
+                        xlib::ConfigureNotify => {
+                            out.push(RoutedEvent::Board(BoardEvent::Configure {
+                                w: ev.configure.width,
+                                h: ev.configure.height,
+                            }))
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                if ev_win != self.win {
+                    continue;
+                }
                 match ev.get_type() {
                     xlib::Expose => {
                         if ev.expose.count == 0 {
-                            out.push(BarEvent::Expose);
+                            out.push(RoutedEvent::Bar(BarEvent::Expose));
                         }
                     }
-                    xlib::ButtonPress => out.push(BarEvent::ButtonPress {
+                    xlib::ButtonPress => out.push(RoutedEvent::Bar(BarEvent::ButtonPress {
                         button: ev.button.button,
                         x: ev.button.x,
                         y: ev.button.y,
-                    }),
-                    xlib::ButtonRelease => out.push(BarEvent::ButtonRelease {
+                    })),
+                    xlib::ButtonRelease => out.push(RoutedEvent::Bar(BarEvent::ButtonRelease {
                         button: ev.button.button,
                         x_root: ev.button.x_root,
                         y_root: ev.button.y_root,
-                    }),
-                    xlib::MotionNotify => out.push(BarEvent::Motion {
+                    })),
+                    xlib::MotionNotify => out.push(RoutedEvent::Bar(BarEvent::Motion {
                         x: ev.motion.x,
                         y: ev.motion.y,
-                    }),
-                    xlib::LeaveNotify => out.push(BarEvent::Leave),
-                    xlib::ConfigureNotify => out.push(BarEvent::Configure {
+                    })),
+                    xlib::LeaveNotify => out.push(RoutedEvent::Bar(BarEvent::Leave)),
+                    xlib::ConfigureNotify => out.push(RoutedEvent::Bar(BarEvent::Configure {
                         w: ev.configure.width,
                         h: ev.configure.height,
-                    }),
+                    })),
                     _ => {}
                 }
             }
@@ -861,16 +1243,25 @@ pub fn dispatch_pointer_move(sw: &MinimalSoftwareWindow, scale: f64, x: i32, y: 
     });
 }
 
-pub fn dispatch_pointer_left(sw: &MinimalSoftwareWindow, scale: f64, x: i32, y: i32) {
+pub fn dispatch_pointer_press(sw: &MinimalSoftwareWindow, scale: f64, x: i32, y: i32) {
     let pos = LogicalPosition::new(x as f32 / scale as f32, y as f32 / scale as f32);
     sw.dispatch_event(WindowEvent::PointerPressed {
         position: pos,
         button: PointerEventButton::Left,
     });
+}
+
+pub fn dispatch_pointer_release(sw: &MinimalSoftwareWindow, scale: f64, x: i32, y: i32) {
+    let pos = LogicalPosition::new(x as f32 / scale as f32, y as f32 / scale as f32);
     sw.dispatch_event(WindowEvent::PointerReleased {
         position: pos,
         button: PointerEventButton::Left,
     });
+}
+
+pub fn dispatch_pointer_left(sw: &MinimalSoftwareWindow, scale: f64, x: i32, y: i32) {
+    dispatch_pointer_press(sw, scale, x, y);
+    dispatch_pointer_release(sw, scale, x, y);
 }
 
 pub fn dispatch_pointer_exit(sw: &MinimalSoftwareWindow) {

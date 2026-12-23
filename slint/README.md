@@ -7,15 +7,17 @@ Lives alongside `native/`, `linux/`, and `macos/` without modifying them or repl
 
 - Shared C core (`chocobar.c`, `p_utils.c`, `p_svg.c`, `p_subs.c`, `p_tokens.c`, `p_agg.c`) compiled inside Cargo via `build.rs` (`cc` crate) with the same `PARTS` subsequence drift guard as `linux/build.sh`.
 - Icon geometry comes straight from `native/src/p_svg.c` via `cbSvgFlatById()` (single source of truth).
-- Declarative UI in `ui/bar.slint` and `ui/menu.slint` rendered via `MinimalSoftwareWindow` into a thin X11 32-bit ARGB host (`src/platform/linux_x11.rs`):
-  - managed window with `_NET_WM_STATE_BELOW`, `SKIP_TASKBAR`, `SKIP_PAGER`, `STICKY`, `_MOTIF_WM_HINTS` (no decorations), `InputHint=False`, `_NET_WM_USER_TIME=0`, no `_KDE_NET_WM_BLUR_BEHIND_REGION`
+- Declarative UI in `ui/bar.slint`, `ui/menu.slint`, `ui/dash.slint`, and `ui/subs.slint` rendered via `MinimalSoftwareWindow` into a thin X11 32-bit ARGB host (`src/platform/linux_x11.rs`):
+  - managed bar window (`_NET_WM_STATE_BELOW`, `SKIP_TASKBAR`, `SKIP_PAGER`, `STICKY`, `_MOTIF_WM_HINTS` no decorations, `InputHint=False`, `_NET_WM_USER_TIME=0`, no blur hint, `ShapeInput` click-through corners)
   - right-click popup menu opened on `ButtonRelease` (not `ButtonPress`), bounds-checked pointer grab, left-button-only select, Escape nav, release swallow on outside dismiss
+  - Token Usage board (`docs/img/tokens-dashboard.png` styling + Linux `v1.6.10` day-scoped `BY APP` & `BY MODEL` tables, `keyColor` hashing, heatmap hover tooltip, unmapped layout-fit + open-time centring, title-band drag, `WM_DELETE_WINDOW`, `Esc`/`q` close)
+  - Subscriptions board (`docs/img/subscriptions-board.png` styling, SVG donut arcs, `OK`/`STALE`/`NO DATA` pills, dashed rules, local `wallNowLocalMs()` footer timestamp)
   - `Comic Neue` bundled as SIL-OFL-1.1 fallback when `Segoe Print` is unavailable on POSIX
 
 ## Measured on Linux (private Xvfb, release build)
 
-- Binary size: `6.9M` (`target/release/chocobar-slint`, stripped, thin LTO, `opt-level = "s"`)
-- RSS: `22,692 KB` (`~22.2 MB`) vs live C/Cairo `chocobar-linux` `42,124 KB` (`~41.1 MB`)
+- Binary size: `7.6M` (`target/release/chocobar-slint`, stripped, thin LTO, `opt-level = "s"`)
+- RSS: `~22.2 MB` bar-only, `~30.9 MB` with Token Usage board open, `~29.3 MB` with Subscriptions board open (vs live C/Cairo `chocobar-linux` `~34.4-41.1 MB` idle)
 - Linked UI/graphics libs: zero `cairo`, `libGL`, `vulkan`, `wayland`, or `qt` (`libfontconfig.so.1` retained indirectly by Slint `systemfonts` for CJK/system fallback)
 - Incremental release rebuild: `~9.6s`
 

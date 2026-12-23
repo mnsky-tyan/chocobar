@@ -2,7 +2,8 @@
 //
 // Keeps wchar_t conversions on the C side using the core's own
 // WideCharToMultiByte / MultiByteToWideChar implementation (macos/src/adapter.m
-// on POSIX), so Rust never deals with platform wchar_t width differences.
+// on POSIX), so Rust never deals with platform wchar_t width differences or
+// SubsWin struct-layout drift.
 
 #include <stddef.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 #include "chocobar_core.h"
 #include "version.h"
 #include "svg_geometry.h"
+#include "subs_types.h"
 
 #ifdef __linux__
 #include "linux_metrics.h"
@@ -21,33 +23,13 @@ static const char *g_geomScript =
 #include "geomwatch.js.inc"
 ;
 
-const char *cbBridgeGeomScript(void) {
-    return g_geomScript;
-}
-
-int cbBridgeKwinSelfHeal(void) {
-    return cbKwinSelfHeal();
-}
-
-void cbBridgeMetricsPrime(void) {
-    linuxMetricsPrime();
-}
-
-void cbBridgeMetricsPoll(LinuxMetrics *out) {
-    if (out) linuxMetricsPoll(out);
-}
-
-int cbBridgePetRunning(const char *path) {
-    return petProcessRunning(path);
-}
-
-int cbBridgePetStop(const char *path) {
-    return petProcessStop(path);
-}
-
-int cbBridgePetUsable(const char *path) {
-    return petPathUsable(path);
-}
+const char *cbBridgeGeomScript(void) { return g_geomScript; }
+int cbBridgeKwinSelfHeal(void) { return cbKwinSelfHeal(); }
+void cbBridgeMetricsPrime(void) { linuxMetricsPrime(); }
+void cbBridgeMetricsPoll(LinuxMetrics *out) { if (out) linuxMetricsPoll(out); }
+int cbBridgePetRunning(const char *path) { return petProcessRunning(path); }
+int cbBridgePetStop(const char *path) { return petProcessStop(path); }
+int cbBridgePetUsable(const char *path) { return petPathUsable(path); }
 #endif
 
 // Core accessors declared in native/src/p_agg.c and p_subs.c
@@ -56,6 +38,8 @@ extern void cbTokensInit(void);
 extern int cbLoadConfig(const wchar_t *path);
 extern long long cbScanTokens(void);
 extern long long cbTokToday(void);
+extern long long cbTokWeek(void);
+extern long long cbTokMonth(void);
 extern long long cbTokAll(void);
 extern unsigned long long cbTokDataVersion(void);
 extern int cbCfgTokensEnabled(void);
@@ -67,6 +51,10 @@ extern int cbCfgAlign(void);
 extern int cbCfgBarRadius(void);
 extern int cbCfgBgAlpha(void);
 extern int cbCfgIconOpacity(void);
+extern int cbCfgDashW(void);
+extern int cbCfgDashH(void);
+extern int cbCfgSubsW(void);
+extern int cbCfgSubsH(void);
 extern int cbCfgModCpu(void);
 extern int cbCfgModRam(void);
 extern int cbCfgModTemp(void);
@@ -93,21 +81,32 @@ extern const wchar_t *cbCfgFg(void);
 extern const wchar_t *cbCfgFgDim(void);
 extern const wchar_t *cbCfgPink(void);
 extern const wchar_t *cbCfgPinkDeep(void);
+extern const wchar_t *cbCfgPinkBg(void);
 extern const wchar_t *cbCfgWarn(void);
 extern const wchar_t *cbCfgGood(void);
 extern const wchar_t *cbCfgYellow(void);
 extern const wchar_t *cbCfgDivider(void);
 extern const wchar_t *cbCfgIconColor(void);
+extern const wchar_t *cbCfgHeat(int i);
 extern const wchar_t *cbCfgPetLabel(void);
 extern const wchar_t *cbCfgPetPath(void);
 extern const wchar_t *cbCfgTermClass(void);
 extern const wchar_t *cbCfgTermTitle(void);
+
 extern int cbSubsEnabled(void);
 extern void cbSubsStart(void);
 extern void cbSubsSetRotateSec(int sec);
 extern int cbSubsChipRem(void);
 extern int cbSubsChipStale(void);
 extern int cbSubsChipRotated(wchar_t *txt, int cb, wchar_t *tip, int tipCb);
+extern int cbSubsProviderCount(void);
+extern int cbSubsProvEnabled(int i);
+extern void cbSubsProvLabel(int i, wchar_t *out, int cb);
+extern void cbSubsProvPlan(int i, wchar_t *out, int cb);
+extern int cbSubsProvWins(int i, SubsWin *out, int max);
+extern long long cbSubsFetchedEpochMs(void);
+extern void cbSubsRefetchNow(void);
+extern void cbSubsFmtNum(long long n, wchar_t *out, int cb);
 
 static int wideToUtf8(const wchar_t *w, char *out, int cap) {
     if (!out || cap <= 0) return 0;
@@ -121,9 +120,7 @@ static int wideToUtf8(const wchar_t *w, char *out, int cap) {
     return n - 1;
 }
 
-const char *cbBridgeVersion(void) {
-    return CB_VER_STR;
-}
+const char *cbBridgeVersion(void) { return CB_VER_STR; }
 
 int cbBridgeLoadConfigUtf8(const char *path) {
     if (!path || !*path) return 0;
@@ -152,6 +149,12 @@ int cbBridgeCfgStr(int key, char *out, int cap) {
         case 13: w = cbCfgPetPath(); break;
         case 14: w = cbCfgTermClass(); break;
         case 15: w = cbCfgTermTitle(); break;
+        case 16: w = cbCfgPinkBg(); break;
+        case 17: w = cbCfgHeat(0); break;
+        case 18: w = cbCfgHeat(1); break;
+        case 19: w = cbCfgHeat(2); break;
+        case 20: w = cbCfgHeat(3); break;
+        case 21: w = cbCfgHeat(4); break;
         default: break;
     }
     return wideToUtf8(w, out, cap);
@@ -166,4 +169,53 @@ int cbBridgeSubsChip(char *txt, int txtCap, char *tip, int tipCap) {
     wideToUtf8(wt, txt, txtCap);
     wideToUtf8(wtip, tip, tipCap);
     return rem;
+}
+
+int cbBridgeSubsProvLabel(int i, char *out, int cap) {
+    wchar_t w[64];
+    w[0] = 0;
+    cbSubsProvLabel(i, w, 64);
+    return wideToUtf8(w, out, cap);
+}
+
+int cbBridgeSubsProvPlan(int i, char *out, int cap) {
+    wchar_t w[64];
+    w[0] = 0;
+    cbSubsProvPlan(i, w, 64);
+    return wideToUtf8(w, out, cap);
+}
+
+typedef struct {
+    char label[64];
+    int pct;
+    int rem;
+    int used;
+    int total;
+    long long resetAt;
+} BridgeSubsWin;
+
+// Negative return encodes stale data with |ret| = window count, matching cbSubsProvWins.
+int cbBridgeSubsProvWins(int i, BridgeSubsWin *out, int maxWins) {
+    if (!out || maxWins <= 0) return 0;
+    SubsWin tmp[32];
+    int cap = maxWins < 32 ? maxWins : 32;
+    int n = cbSubsProvWins(i, tmp, cap);
+    int stale = n < 0;
+    int count = stale ? -n : n;
+    for (int k = 0; k < count; k++) {
+        wideToUtf8(tmp[k].label, out[k].label, (int)sizeof(out[k].label));
+        out[k].pct = tmp[k].pct;
+        out[k].rem = tmp[k].rem;
+        out[k].used = tmp[k].used;
+        out[k].total = tmp[k].total;
+        out[k].resetAt = tmp[k].resetAt;
+    }
+    return stale ? -count : count;
+}
+
+int cbBridgeSubsFmtNum(long long n, char *out, int cap) {
+    wchar_t w[32];
+    w[0] = 0;
+    cbSubsFmtNum(n, w, 32);
+    return wideToUtf8(w, out, cap);
 }

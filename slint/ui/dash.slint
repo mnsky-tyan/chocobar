@@ -1,0 +1,653 @@
+import "../assets/ComicNeue-Regular.otf";
+import "../assets/ComicNeue-Bold.otf";
+
+export struct StatCardData {
+    label: string,
+    value: string,
+}
+
+export struct MonthLabelData {
+    col: int,
+    text: string,
+}
+
+export struct HeatCellData {
+    col: int,
+    row: int,
+    days-back: int,
+    level: int,
+    valid: bool,
+    date-label: string,
+    total-label: string,
+}
+
+export struct TableRowData {
+    label: string,
+    dot-color: color,
+    bar-color: color,
+    bar-frac: float,
+    input-str: string,
+    output-str: string,
+    cache-str: string,
+    calls-str: string,
+}
+
+component DashTable inherits Rectangle {
+    in property <string> title;
+    in property <string> col-name;
+    in property <string> scope-badge: "";
+    in property <[TableRowData]> rows: [];
+    in property <string> empty-text: "No data.";
+    in property <string> font-family: "Comic Neue";
+    in property <color> card-bg: #fffaf7;
+    in property <color> border: #d9ccb2;
+    in property <color> fg: #080808;
+    in property <color> fg-dim: #5a5245;
+    in property <color> accent: #d493aa;
+
+    border-radius: 8px;
+    background: root.card-bg;
+    border-width: 1px;
+    border-color: root.border.with-alpha(0.75);
+    preferred-height: tbl-lay.preferred-height;
+
+    tbl-lay := VerticalLayout {
+        alignment: start;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            height: 16px;
+            spacing: 6px;
+            Text {
+                text: root.title;
+                color: root.fg-dim;
+                font-family: root.font-family;
+                font-size: 10px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            if root.scope-badge != "" : Text {
+                text: "· " + root.scope-badge;
+                color: root.accent;
+                font-family: root.font-family;
+                font-size: 9px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        // Column headers matching docs/img/tokens-dashboard.png
+        HorizontalLayout {
+            height: 15px;
+            spacing: 6px;
+            Text {
+                text: root.col-name;
+                color: root.fg-dim.with-alpha(0.85);
+                font-family: root.font-family;
+                font-size: 8.5px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "INPUT";
+                width: 48px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                color: root.fg-dim.with-alpha(0.85);
+                font-family: root.font-family;
+                font-size: 8.5px;
+            }
+            Text {
+                text: "OUTPUT";
+                width: 48px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                color: root.fg-dim.with-alpha(0.85);
+                font-family: root.font-family;
+                font-size: 8.5px;
+            }
+            Text {
+                text: "CACHE R";
+                width: 50px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                color: root.fg-dim.with-alpha(0.85);
+                font-family: root.font-family;
+                font-size: 8.5px;
+            }
+            Text {
+                text: "CALLS";
+                width: 42px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                color: root.fg-dim.with-alpha(0.85);
+                font-family: root.font-family;
+                font-size: 8.5px;
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: root.border.with-alpha(0.55);
+        }
+
+        if root.rows.length == 0 : Text {
+            text: root.empty-text;
+            color: root.fg-dim;
+            font-family: root.font-family;
+            font-size: 10px;
+            height: 22px;
+            vertical-alignment: center;
+        }
+
+        for r in root.rows : Rectangle {
+            height: 19px;
+            background: transparent;
+
+            // Proportional soft wash bar behind the label (keyColor faded into card bg).
+            if r.bar-frac > 0.001 : Rectangle {
+                x: 0px;
+                y: 2px;
+                width: max(4px, (parent.width - 224px) * min(1.0, r.bar-frac));
+                height: parent.height - 4px;
+                border-radius: 3px;
+                background: r.bar-color;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                width: 100%;
+                height: 100%;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        y: (parent.height - 7px) / 2;
+                        border-radius: 3.5px;
+                        background: r.dot-color;
+                    }
+
+                    Text {
+                        text: r.label;
+                        color: root.fg;
+                        font-family: root.font-family;
+                        font-size: 10px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                Text {
+                    text: r.input-str;
+                    width: 48px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: root.fg;
+                    font-family: root.font-family;
+                    font-size: 9.5px;
+                }
+                Text {
+                    text: r.output-str;
+                    width: 48px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: root.fg;
+                    font-family: root.font-family;
+                    font-size: 9.5px;
+                }
+                Text {
+                    text: r.cache-str;
+                    width: 50px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: root.fg;
+                    font-family: root.font-family;
+                    font-size: 9.5px;
+                }
+                Text {
+                    text: r.calls-str;
+                    width: 42px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: root.fg;
+                    font-family: root.font-family;
+                    font-size: 9.5px;
+                }
+            }
+        }
+    }
+}
+
+export component TokenDashWindow inherits Window {
+    in property <color> bg: #fef7f9;
+    in property <color> card-bg: #fbf5f0;
+    in property <color> border: #d9ccb2;
+    in property <color> fg: #080808;
+    in property <color> fg-dim: #5a5245;
+    in property <color> pink: #f0dee4;
+    in property <color> pink-deep: #d493aa;
+    in property <color> icon-color: #d493aa;
+    in property <string> icon-commands: "M 12 3 L 21 12 L 12 21 L 3 12 Z";
+    in property <string> font-family: "Comic Neue";
+    in property <length> radius: 10px;
+    in property <bool> has-data: false;
+    in property <string> empty-message: "No token data yet.";
+    in property <bool> busy: false;
+    in property <int> btn-hover: 0; // 0 none, 1 refresh, 2 close
+    in property <[StatCardData]> stat-cards: [];
+    in property <[color]> heat-ramp: [#f1ecd8, #f6d8e0, #efb7c7, #e28fb0, #c95e8f];
+    in property <[MonthLabelData]> month-labels: [];
+    in property <[HeatCellData]> heat-cells: [];
+    in property <int> selected-days-back: -1;
+    in property <string> selected-day-summary: "";
+    in property <string> scope-badge: "";
+    in property <int> hovered-cell-idx: -1;
+    in property <string> tooltip-text: "";
+    in property <length> tooltip-x: 0px;
+    in property <length> tooltip-y: 0px;
+    in property <[TableRowData]> app-rows: [];
+    in property <[TableRowData]> model-rows: [];
+    in property <string> more-models-text: "";
+    in property <string> last-scan-text: "";
+
+    out property <length> content-height: main-col.preferred-height;
+    out property <length> titlebar-bottom: 44px;
+
+    // Button hit rects exported indirectly via callbacks on pointer events dispatched by host.
+    callback refresh-clicked();
+    callback close-clicked();
+    callback day-clicked(int);
+    callback cell-hovered(int);
+
+    background: transparent;
+    no-frame: true;
+    default-font-family: root.font-family;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.radius;
+        background: root.bg;
+        border-width: 1px;
+        border-color: root.border.with-alpha(0.85);
+        clip: true;
+
+        main-col := VerticalLayout {
+            alignment: start;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 11px;
+
+            // ---- Titlebar (draggable band) ----
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 9px;
+
+                    Path {
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - 14px) / 2;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: root.icon-commands;
+                        stroke: root.icon-color;
+                        stroke-width: 1.4px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        fill: transparent;
+                    }
+
+                    Text {
+                        text: "Token Usage";
+                        color: root.fg;
+                        font-family: root.font-family;
+                        font-size: 15px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // [refresh] button
+                    Rectangle {
+                        width: 56px;
+                        height: 22px;
+                        y: 1px;
+                        border-radius: 10px;
+                        background: rf-ta.has-hover || root.btn-hover == 1 ? root.bg : transparent;
+                        border-width: rf-ta.has-hover || root.btn-hover == 1 ? 1px : 0px;
+                        border-color: root.pink;
+                        Text {
+                            text: root.busy ? "..." : "refresh";
+                            color: rf-ta.has-hover || root.btn-hover == 1 ? root.pink-deep : root.fg-dim;
+                            font-family: root.font-family;
+                            font-size: 10.5px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            width: 100%;
+                            height: 100%;
+                        }
+                        rf-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.refresh-clicked(); }
+                        }
+                    }
+
+                    // [close] button (vector cross so glyph fallback is never needed)
+                    Rectangle {
+                        width: 24px;
+                        height: 22px;
+                        y: 1px;
+                        border-radius: 10px;
+                        background: cl-ta.has-hover || root.btn-hover == 2 ? root.bg : transparent;
+                        border-width: cl-ta.has-hover || root.btn-hover == 2 ? 1px : 0px;
+                        border-color: root.pink;
+                        Path {
+                            x: 7px;
+                            y: 6px;
+                            width: 10px;
+                            height: 10px;
+                            viewbox-x: 0;
+                            viewbox-y: 0;
+                            viewbox-width: 10;
+                            viewbox-height: 10;
+                            commands: "M 1.5 1.5 L 8.5 8.5 M 8.5 1.5 L 1.5 8.5";
+                            stroke: cl-ta.has-hover || root.btn-hover == 2 ? root.pink-deep : root.fg-dim;
+                            stroke-width: 1.3px;
+                            stroke-line-cap: round;
+                            fill: transparent;
+                        }
+                        cl-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.close-clicked(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: root.border.with-alpha(0.75);
+                }
+            }
+
+            if !root.has-data : Rectangle {
+                height: 44px;
+                border-radius: 8px;
+                background: root.card-bg;
+                border-width: 1px;
+                border-color: root.border.with-alpha(0.75);
+                Text {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    height: 100%;
+                    text: root.empty-message;
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+
+            // ---- 4 stat cards ----
+            if root.has-data : HorizontalLayout {
+                spacing: 10px;
+                height: 52px;
+                for c in root.stat-cards : Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 8px;
+                    background: root.card-bg;
+                    border-width: 1px;
+                    border-color: root.border.with-alpha(0.75);
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 7px;
+                        padding-bottom: 6px;
+                        spacing: 2px;
+
+                        Text {
+                            text: c.label;
+                            color: root.fg-dim;
+                            font-family: root.font-family;
+                            font-size: 9.5px;
+                        }
+                        Text {
+                            text: c.value;
+                            color: root.fg;
+                            font-family: root.font-family;
+                            font-size: 16.5px;
+                            font-weight: 700;
+                        }
+                    }
+                }
+            }
+
+            // ---- DAILY USAGE 26-week heatmap ----
+            if root.has-data : Rectangle {
+                property <length> cell-size: 16px;
+                property <length> cell-gap: 3px;
+                property <length> pitch: 19px;
+                property <length> grid-x: 38px;
+                property <length> grid-y: 44px;
+
+                border-radius: 8px;
+                background: root.card-bg;
+                border-width: 1px;
+                border-color: root.border.with-alpha(0.75);
+                height: root.selected-day-summary != "" ? 206px : 186px;
+
+                // Header row: DAILY USAGE + legend
+                Text {
+                    x: 12px;
+                    y: 10px;
+                    text: "DAILY USAGE";
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 10px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    x: parent.width - 134px;
+                    y: 10px;
+                    width: 122px;
+                    height: 12px;
+                    spacing: 3px;
+                    alignment: end;
+
+                    Text {
+                        text: "less";
+                        color: root.fg-dim;
+                        font-family: root.font-family;
+                        font-size: 8.5px;
+                        vertical-alignment: center;
+                    }
+                    for sw in root.heat-ramp : Rectangle {
+                        width: 10px;
+                        height: 10px;
+                        y: 1px;
+                        border-radius: 2.5px;
+                        background: sw;
+                        border-width: 0.5px;
+                        border-color: sw.darker(0.15);
+                    }
+                    Text {
+                        text: "more";
+                        color: root.fg-dim;
+                        font-family: root.font-family;
+                        font-size: 8.5px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Month labels along top of heatmap
+                for ml in root.month-labels : Text {
+                    x: parent.grid-x + ml.col * parent.pitch;
+                    y: 28px;
+                    text: ml.text;
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 8.5px;
+                }
+
+                // Weekday labels (Sun row 0, Fri row 5 — matching docs/img/tokens-dashboard.png)
+                Text {
+                    x: 12px;
+                    y: parent.grid-y + 1px;
+                    text: "Sun";
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 8.5px;
+                }
+                Text {
+                    x: 14px;
+                    y: parent.grid-y + 5 * parent.pitch + 1px;
+                    text: "Fri";
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 8.5px;
+                }
+
+                // 26 x 7 heatmap cells
+                for cell[idx] in root.heat-cells : Rectangle {
+                    x: parent.grid-x + cell.col * parent.pitch;
+                    y: parent.grid-y + cell.row * parent.pitch;
+                    width: parent.cell-size;
+                    height: parent.cell-size;
+                    border-radius: 3px;
+                    opacity: cell.valid ? 1.0 : 0.0;
+                    background: cell.level == 0 ? root.heat-ramp[0]
+                        : cell.level == 1 ? root.heat-ramp[1]
+                        : cell.level == 2 ? root.heat-ramp[2]
+                        : cell.level == 3 ? root.heat-ramp[3]
+                        : root.heat-ramp[4];
+                    border-width: (cell.valid && cell.days-back == root.selected-days-back) ? 2px
+                        : (cell.valid && idx == root.hovered-cell-idx) ? 1.5px : 0.5px;
+                    border-color: (cell.valid && cell.days-back == root.selected-days-back) ? root.pink-deep
+                        : (cell.valid && idx == root.hovered-cell-idx) ? root.fg-dim
+                        : self.background.darker(0.12);
+
+                    TouchArea {
+                        enabled: cell.valid;
+                        mouse-cursor: cell.valid ? pointer : default;
+                        clicked => {
+                            if cell.valid {
+                                root.day-clicked(cell.days-back);
+                            }
+                        }
+                        changed has-hover => {
+                            if self.has-hover && cell.valid {
+                                root.cell-hovered(idx);
+                            } else if !self.has-hover && root.hovered-cell-idx == idx {
+                                root.cell-hovered(-1);
+                            }
+                        }
+                    }
+                }
+
+                if root.selected-day-summary != "" : Text {
+                    x: 12px;
+                    y: parent.grid-y + 7 * parent.pitch + 6px;
+                    text: root.selected-day-summary;
+                    color: root.pink-deep;
+                    font-family: root.font-family;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                }
+            }
+
+            // ---- BY APP and BY MODEL side-by-side ----
+            if root.has-data : HorizontalLayout {
+                spacing: 12px;
+
+                DashTable {
+                    horizontal-stretch: 1;
+                    title: "BY APP";
+                    col-name: "APP";
+                    scope-badge: root.scope-badge;
+                    rows: root.app-rows;
+                    empty-text: "No app records.";
+                    font-family: root.font-family;
+                    card-bg: root.card-bg;
+                    border: root.border;
+                    fg: root.fg;
+                    fg-dim: root.fg-dim;
+                    accent: root.pink-deep;
+                }
+
+                DashTable {
+                    horizontal-stretch: 1;
+                    title: "BY MODEL";
+                    col-name: "MODEL";
+                    scope-badge: root.scope-badge;
+                    rows: root.model-rows;
+                    empty-text: "No model records.";
+                    font-family: root.font-family;
+                    card-bg: root.card-bg;
+                    border: root.border;
+                    fg: root.fg;
+                    fg-dim: root.fg-dim;
+                    accent: root.pink-deep;
+                }
+            }
+
+            // ---- Footer ----
+            if root.has-data : HorizontalLayout {
+                height: 14px;
+                Text {
+                    text: root.more-models-text;
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 9px;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.last-scan-text;
+                    color: root.fg-dim;
+                    font-family: root.font-family;
+                    font-size: 9px;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        // Hover tooltip card over heatmap cell
+        if root.tooltip-text != "" && root.hovered-cell-idx >= 0 : Rectangle {
+            x: max(12px, min(parent.width - 148px, root.tooltip-x));
+            y: max(48px, root.tooltip-y);
+            width: 136px;
+            height: 22px;
+            border-radius: 6px;
+            background: root.bg.with-alpha(0.96);
+            border-width: 1px;
+            border-color: root.pink-deep;
+            Text {
+                width: 100%;
+                height: 100%;
+                text: root.tooltip-text;
+                color: root.fg;
+                font-family: root.font-family;
+                font-size: 9px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

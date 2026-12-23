@@ -9,8 +9,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::platform::software_renderer::MinimalSoftwareWindow;
 
+mod boards;
 mod core_ffi;
 mod format;
 mod platform;
@@ -26,8 +28,10 @@ use format::{
     MENU_QUIT, MENU_RELOAD, MENU_SUBS_DASH, MENU_TOKEN_DASH, MENU_UPDATES, blend_rgb, fmt_clock,
     fmt_tokens, parse_hex_color, resolve_font_family, rgb_color,
 };
+use platform::linux_x11::{BarEvent, BoardEvent, BoardHandle, RoutedEvent, X11Host};
 
 static QUIT: AtomicBool = AtomicBool::new(false);
+const BOARD_RADIUS_CSS: f64 = 10.0;
 
 extern "C" fn on_signal(_sig: libc::c_int) {
     QUIT.store(true, Ordering::Relaxed);
@@ -120,7 +124,10 @@ fn geom_report_matches(rep: &core_ffi::GeomReport) -> bool {
     if !class_spec_matches(&cls, &spec_cls) {
         return false;
     }
-    if !spec_title.is_empty() && !title.to_ascii_lowercase().contains(&spec_title.to_ascii_lowercase())
+    if !spec_title.is_empty()
+        && !title
+            .to_ascii_lowercase()
+            .contains(&spec_title.to_ascii_lowercase())
     {
         return false;
     }
@@ -206,6 +213,57 @@ impl Drop for GeomTracker {
     fn drop(&mut self) {
         if self.bus.fd >= 0 {
             unsafe { core_ffi::geomBusClose(&mut self.bus) };
+        }
+    }
+}
+
+enum ActiveBoard {
+    Token {
+        handle: BoardHandle,
+        win: TokenDashWindow,
+        sw: Rc<MinimalSoftwareWindow>,
+        selected_day: Rc<Cell<i32>>,
+        dirty_data: Rc<Cell<bool>>,
+        pending_close: Rc<Cell<bool>>,
+        pending_refresh: Rc<Cell<bool>>,
+        hover_cell: Rc<Cell<i32>>,
+        shown_ver: u64,
+    },
+    Subs {
+        handle: BoardHandle,
+        win: SubsBoardWindow,
+        sw: Rc<MinimalSoftwareWindow>,
+        pending_close: Rc<Cell<bool>>,
+        pending_refresh: Rc<Cell<bool>>,
+        shown_epoch: i64,
+        busy_until: Option<Instant>,
+        busy_from_epoch: i64,
+    },
+}
+
+impl ActiveBoard {
+    fn handle(&self) -> &BoardHandle {
+        match self {
+            ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
+        }
+    }
+
+    fn handle_mut(&mut self) -> &mut BoardHandle {
+        match self {
+            ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
+        }
+    }
+
+    fn sw(&self) -> &MinimalSoftwareWindow {
+        match self {
+            ActiveBoard::Token { sw, .. } | ActiveBoard::Subs { sw, .. } => sw,
+        }
+    }
+
+    fn kind(&self) -> i32 {
+        match self {
+            ActiveBoard::Token { .. } => 1,
+            ActiveBoard::Subs { .. } => 2,
         }
     }
 }
@@ -563,12 +621,7 @@ fn spawn_detached(prog: &str, arg: Option<&str>) {
     let _ = cmd.spawn();
 }
 
-fn open_menu(
-    host: &platform::linux_x11::X11Host,
-    at_x: i32,
-    at_y: i32,
-    theme: &ThemeData,
-) -> i32 {
+fn open_menu(host: &X11Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
     let tint = parse_hex_color(&core_ffi::cfg_string(cfg_str::TINT), (0xE8, 0xD8, 0xC3));
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
     let div = parse_hex_color(&core_ffi::cfg_string(cfg_str::DIVIDER), (0xD9, 0xCC, 0xB2));
@@ -603,9 +656,162 @@ fn open_menu(
         .collect();
     menu_win.set_rows(ModelRc::new(VecModel::from(rows)));
 
-    // Comfortable width floor covering "Subscription dashboard" + right tick gutter.
-    let menu_w_css = 158.0;
-    host.run_popup_menu(at_x, at_y, menu_w_css, 8.0, &menu_win, &sw)
+    host.run_popup_menu(at_x, at_y, 158.0, 8.0, &menu_win, &sw)
+}
+
+fn open_token_board(host: &X11Host, last_scan_epoch: libc::time_t) -> ActiveBoard {
+    let sw = platform::linux_x11::prepare_next_window();
+    let win = TokenDashWindow::new().expect("create TokenDashWindow");
+    win.show().expect("show TokenDashWindow");
+
+    let selected_day = Rc::new(Cell::new(-1i32));
+    let dirty_data = Rc::new(Cell::new(false));
+    let pending_close = Rc::new(Cell::new(false));
+    let pending_refresh = Rc::new(Cell::new(false));
+    let hover_cell = Rc::new(Cell::new(-1i32));
+
+    {
+        let c = pending_close.clone();
+        win.on_close_clicked(move || c.set(true));
+    }
+    {
+        let r = pending_refresh.clone();
+        win.on_refresh_clicked(move || r.set(true));
+    }
+    {
+        let sd = selected_day.clone();
+        let dd = dirty_data.clone();
+        win.on_day_clicked(move |db| {
+            let cur = sd.get();
+            sd.set(if cur == db { -1 } else { db });
+            dd.set(true);
+        });
+    }
+    {
+        let hc = hover_cell.clone();
+        let wweak = win.as_weak();
+        win.on_cell_hovered(move |idx| {
+            hc.set(idx);
+            if let Some(w) = wweak.upgrade() {
+                w.set_hovered_cell_idx(idx);
+                if idx >= 0 {
+                    let cells = w.get_heat_cells();
+                    if let Some(cell) = cells.row_data(idx as usize)
+                        && cell.valid
+                    {
+                        w.set_tooltip_text(SharedString::from(format!(
+                            "{} · {}",
+                            cell.date_label, cell.total_label
+                        )));
+                        // Place cleanly above the hovered cell in window CSS coords.
+                        // Main layout: padT(12) + titlebar(33) + gap(11) + stats(52) + gap(11) + gridY(44).
+                        let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 52.0;
+                        let ty = 12.0 + 33.0 + 11.0 + 52.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
+                        w.set_tooltip_x(tx);
+                        w.set_tooltip_y(ty);
+                    } else {
+                        w.set_tooltip_text(SharedString::new());
+                    }
+                } else {
+                    w.set_tooltip_text(SharedString::new());
+                }
+            }
+        });
+    }
+
+    let w_css = core_ffi::cfg_dash_w();
+    let h_css = core_ffi::cfg_dash_h();
+    let shown_ver = core_ffi::tok_data_version();
+    boards::populate_token_dash(&win, -1, last_scan_epoch, false);
+
+    let mut handle = host.open_board("Token Usage", "chocobar-dash", w_css, h_css);
+    // Render once while unmapped so Slint flushes layout before measuring content_height;
+    // then fit, centre on the fitted height (Linux v1.6.10), re-render if needed, and map.
+    host.board_present_slint(&mut handle, &sw);
+    let fit_h = win.get_content_height().max(260.0) as f64;
+    let prev_h = handle.h;
+    host.board_fit_and_center(&mut handle, fit_h, BOARD_RADIUS_CSS, true);
+    if handle.h != prev_h {
+        host.board_present_slint(&mut handle, &sw);
+    }
+    host.board_map(&handle);
+
+    ActiveBoard::Token {
+        handle,
+        win,
+        sw,
+        selected_day,
+        dirty_data,
+        pending_close,
+        pending_refresh,
+        hover_cell,
+        shown_ver,
+    }
+}
+
+fn open_subs_board(host: &X11Host) -> ActiveBoard {
+    let sw = platform::linux_x11::prepare_next_window();
+    let win = SubsBoardWindow::new().expect("create SubsBoardWindow");
+    win.show().expect("show SubsBoardWindow");
+
+    let pending_close = Rc::new(Cell::new(false));
+    let pending_refresh = Rc::new(Cell::new(false));
+    {
+        let c = pending_close.clone();
+        win.on_close_clicked(move || c.set(true));
+    }
+    {
+        let r = pending_refresh.clone();
+        win.on_refresh_clicked(move || r.set(true));
+    }
+
+    let w_css = core_ffi::cfg_subs_w();
+    let h_css = core_ffi::cfg_subs_h();
+    let shown_epoch = core_ffi::subs_fetched_epoch_ms();
+    boards::populate_subs_board(&win, false);
+
+    let mut handle = host.open_board("Subscriptions", "chocobar-subs", w_css, h_css);
+    host.board_present_slint(&mut handle, &sw);
+    let fit_h = win.get_content_height().max(220.0) as f64;
+    let prev_h = handle.h;
+    host.board_fit_and_center(&mut handle, fit_h, BOARD_RADIUS_CSS, true);
+    if handle.h != prev_h {
+        host.board_present_slint(&mut handle, &sw);
+    }
+    host.board_map(&handle);
+
+    ActiveBoard::Subs {
+        handle,
+        win,
+        sw,
+        pending_close,
+        pending_refresh,
+        shown_epoch,
+        busy_until: None,
+        busy_from_epoch: shown_epoch,
+    }
+}
+
+fn toggle_board(
+    active: &mut Option<ActiveBoard>,
+    kind: i32,
+    host: &X11Host,
+    last_scan_epoch: libc::time_t,
+) {
+    if let Some(cur) = active.take() {
+        let same = cur.kind() == kind;
+        host.close_board(match cur {
+            ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
+        });
+        if same {
+            return;
+        }
+    }
+    *active = Some(if kind == 2 {
+        open_subs_board(host)
+    } else {
+        open_token_board(host, last_scan_epoch)
+    });
 }
 
 fn reload_config(cfg_path: &str, geom: &mut GeomTracker) -> Option<FileId> {
@@ -623,6 +829,7 @@ fn reload_config(cfg_path: &str, geom: &mut GeomTracker) -> Option<FileId> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut cfg_path = default_config_path();
+    let mut startup_board: i32 = 0;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -631,11 +838,15 @@ fn main() {
                 return;
             }
             "--help" | "-h" => {
-                println!("chocobar-slint [--config PATH]");
-                println!("  Rust + Slint PoC bar over the shared Chocobar C core");
-                println!("  --version   print version and exit");
+                println!("chocobar-slint [--config PATH] [--open-dash|--open-subs]");
+                println!("  Rust + Slint unified UI over the shared Chocobar C core");
+                println!("  --version    print version and exit");
+                println!("  --open-dash  open Token Usage board on startup");
+                println!("  --open-subs  open Subscriptions board on startup");
                 return;
             }
+            "--open-dash" => startup_board = 1,
+            "--open-subs" => startup_board = 2,
             "--config" if i + 1 < args.len() => {
                 cfg_path = args[i + 1].clone();
                 i += 1;
@@ -658,7 +869,6 @@ fn main() {
     let mut cfg_id = reload_config(&cfg_path, &mut geom);
     core_ffi::subs_start();
 
-    // Only run KWin self-heal on a real desktop session (never disturb private test runs).
     if env::var_os("CHOCOBAR_NO_SELFHEAL").is_none() {
         core_ffi::kwin_self_heal();
     }
@@ -694,7 +904,13 @@ fn main() {
         let bar_weak = bar.as_weak();
         let hcell = hovered_id.clone();
         bar.on_chip_hovered(move |id, on| {
-            let next = if on { id } else if hcell.get() == id { -1 } else { hcell.get() };
+            let next = if on {
+                id
+            } else if hcell.get() == id {
+                -1
+            } else {
+                hcell.get()
+            };
             hcell.set(next);
             if let Some(b) = bar_weak.upgrade() {
                 b.set_hovered_chip_id(next);
@@ -704,9 +920,7 @@ fn main() {
     let pending_click = Rc::new(Cell::new(-1i32));
     {
         let pcell = pending_click.clone();
-        bar.on_chip_clicked(move |id| {
-            pcell.set(id);
-        });
+        bar.on_chip_clicked(move |id| pcell.set(id));
     }
 
     core_ffi::metrics_prime();
@@ -714,10 +928,17 @@ fn main() {
     let mut tok_ready = false;
     let mut tok_today = -1i64;
     let mut last_scan: Option<Instant> = None;
+    let mut last_scan_epoch: libc::time_t = 0;
 
-    let scan_if_due = |now: Instant, last_scan: &mut Option<Instant>, tok_ready: &mut bool, tok_today: &mut i64| {
+    let scan_if_due = |now: Instant,
+                       force: bool,
+                       last_scan: &mut Option<Instant>,
+                       last_scan_epoch: &mut libc::time_t,
+                       tok_ready: &mut bool,
+                       tok_today: &mut i64| {
         let sec = core_ffi::cfg_rescan_sec().max(1) as u64;
-        if *tok_ready
+        if !force
+            && *tok_ready
             && let Some(prev) = *last_scan
             && now.duration_since(prev) < Duration::from_secs(sec)
         {
@@ -725,18 +946,25 @@ fn main() {
         }
         core_ffi::scan_tokens();
         *last_scan = Some(now);
+        *last_scan_epoch = unsafe { libc::time(std::ptr::null_mut()) };
         *tok_ready = true;
         *tok_today = core_ffi::tok_today();
     };
 
     let now = Instant::now();
-    scan_if_due(now, &mut last_scan, &mut tok_ready, &mut tok_today);
+    scan_if_due(
+        now,
+        true,
+        &mut last_scan,
+        &mut last_scan_epoch,
+        &mut tok_ready,
+        &mut tok_today,
+    );
     let mut theme = build_theme();
     bar.set_theme(theme.clone());
     populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
 
-    let init_h = 30;
-    let mut host = match platform::linux_x11::X11Host::open(400, init_h) {
+    let mut host = match X11Host::open(400, 30) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("chocobar-slint: {e}");
@@ -755,10 +983,7 @@ fn main() {
         }
     }
 
-    let update_geometry = |host: &mut platform::linux_x11::X11Host,
-                           bar: &BarWindow,
-                           geom: &GeomTracker,
-                           now: Instant| {
+    let update_geometry = |host: &mut X11Host, bar: &BarWindow, geom: &GeomTracker, now: Instant| {
         let scale = host.scale;
         let min_w_css = bar.get_content_min_width().max(80.0) as f64;
         let mut w = (min_w_css * scale + 0.5) as i32;
@@ -795,6 +1020,14 @@ fn main() {
     host.apply_shape(core_ffi::cfg_bar_radius() as f64);
     host.present_slint(&bar_sw);
 
+    let mut active_board: Option<ActiveBoard> = None;
+    if startup_board == 1 || startup_board == 2 {
+        toggle_board(&mut active_board, startup_board, &host, last_scan_epoch);
+    }
+
+    let wm_delete_atom = unsafe {
+        x11::xlib::XInternAtom(host.dpy, c"WM_DELETE_WINDOW".as_ptr(), 0)
+    };
     let mut events = Vec::new();
     let mut swallow_release = false;
     let mut last_tick = Instant::now();
@@ -807,123 +1040,295 @@ fn main() {
             .as_millis()
             .min(1000) as i32;
 
-        host.wait_or_drain(wait_ms, &mut events);
-        let mut need_paint = false;
+        let board_key = active_board.as_ref().map(|b| (b.handle().win, wm_delete_atom));
+        host.wait_or_drain_routed(wait_ms, board_key, &mut events);
+
+        let mut need_bar_paint = false;
+        let mut need_board_paint = false;
+        let mut close_board_now = false;
+        let mut pending_board_toggle: i32 = 0;
 
         for ev in events.drain(..) {
             match ev {
-                platform::linux_x11::BarEvent::Expose => need_paint = true,
-                platform::linux_x11::BarEvent::Configure { w, h } => {
-                    // Sync buffer/shape to WM-reported size without calling XResizeWindow back,
-                    // preventing ping-pong loops on stale queued ConfigureNotify events.
-                    if w != host.w || h != host.h {
-                        host.sync_size(w, h, core_ffi::cfg_bar_radius() as f64);
-                        need_paint = true;
-                    }
-                }
-                platform::linux_x11::BarEvent::Motion { x, y } => {
-                    let prev_h = hovered_id.get();
-                    platform::linux_x11::dispatch_pointer_move(&bar_sw, host.scale, x, y);
-                    let cur_h = hovered_id.get();
-                    host.set_cursor_hand(cur_h >= 0);
-                    if cur_h != prev_h {
-                        need_paint = true;
-                    }
-                }
-                platform::linux_x11::BarEvent::Leave => {
-                    let prev_h = hovered_id.get();
-                    platform::linux_x11::dispatch_pointer_exit(&bar_sw);
-                    hovered_id.set(-1);
-                    bar.set_hovered_chip_id(-1);
-                    host.set_cursor_hand(false);
-                    if prev_h != -1 {
-                        need_paint = true;
-                    }
-                }
-                platform::linux_x11::BarEvent::ButtonPress { button, x, y } => {
-                    swallow_release = false;
-                    if button == 1 {
-                        platform::linux_x11::dispatch_pointer_left(&bar_sw, host.scale, x, y);
-                        let hit = pending_click.replace(-1);
-                        if hit == SVG_BOW {
-                            let path = core_ffi::cfg_string(cfg_str::PET_PATH);
-                            if core_ffi::pet_usable(&path) {
-                                if core_ffi::pet_running(&path) {
-                                    core_ffi::pet_stop(&path);
+                RoutedEvent::Board(bev) => {
+                    let Some(board) = active_board.as_mut() else {
+                        continue;
+                    };
+                    match bev {
+                        BoardEvent::Expose => need_board_paint = true,
+                        BoardEvent::CloseRequested => close_board_now = true,
+                        BoardEvent::KeyPress { keysym } => {
+                            // XK_Escape (0xff1b) or XK_q (0x71)
+                            if keysym == 0xff1b || keysym == 0x71 {
+                                close_board_now = true;
+                            }
+                        }
+                        BoardEvent::Configure { w, h } => {
+                            let bh = board.handle_mut();
+                            if w != bh.w || h != bh.h {
+                                host.board_sync_size(bh, w, h, BOARD_RADIUS_CSS);
+                                need_board_paint = true;
+                            }
+                        }
+                        BoardEvent::Motion { x, y, x_root, y_root } => {
+                            if board.handle().dragging {
+                                host.board_drag_move(board.handle_mut(), x_root, y_root);
+                            } else {
+                                platform::linux_x11::dispatch_pointer_move(
+                                    board.sw(),
+                                    host.scale,
+                                    x,
+                                    y,
+                                );
+                                need_board_paint = true;
+                            }
+                        }
+                        BoardEvent::Leave => {
+                            if !board.handle().dragging {
+                                platform::linux_x11::dispatch_pointer_exit(board.sw());
+                                need_board_paint = true;
+                            }
+                        }
+                        BoardEvent::ButtonPress {
+                            button,
+                            x,
+                            y,
+                            x_root,
+                            y_root,
+                        } => {
+                            if button == 1 {
+                                let tb_px = (44.0 * host.scale) as i32;
+                                let right_btns_x = board.handle().w - (112.0 * host.scale) as i32;
+                                if y < tb_px && x < right_btns_x {
+                                    host.board_begin_drag(board.handle_mut(), x_root, y_root);
                                 } else {
-                                    spawn_detached(&path, None);
+                                    platform::linux_x11::dispatch_pointer_press(
+                                        board.sw(),
+                                        host.scale,
+                                        x,
+                                        y,
+                                    );
+                                    need_board_paint = true;
                                 }
                             }
-                        } else if hit == SVG_DIAMOND {
-                            eprintln!("chocobar-slint: token dashboard not ported in PoC yet");
-                        } else if hit == SVG_GAUGE {
-                            eprintln!("chocobar-slint: subscription board not ported in PoC yet");
                         }
-                        need_paint = true;
+                        BoardEvent::ButtonRelease { button, x, y } => {
+                            if button == 1 {
+                                if board.handle().dragging {
+                                    host.board_end_drag(board.handle_mut());
+                                } else {
+                                    platform::linux_x11::dispatch_pointer_release(
+                                        board.sw(),
+                                        host.scale,
+                                        x,
+                                        y,
+                                    );
+                                    need_board_paint = true;
+                                }
+                            }
+                        }
                     }
-                    // Right-click (button 3) intentionally does nothing on press; menu opens on release.
                 }
-                platform::linux_x11::BarEvent::ButtonRelease {
-                    button,
-                    x_root,
-                    y_root,
+                RoutedEvent::Bar(bev) => match bev {
+                    BarEvent::Expose => need_bar_paint = true,
+                    BarEvent::Configure { w, h } => {
+                        if w != host.w || h != host.h {
+                            host.sync_size(w, h, core_ffi::cfg_bar_radius() as f64);
+                            need_bar_paint = true;
+                        }
+                    }
+                    BarEvent::Motion { x, y } => {
+                        let prev_h = hovered_id.get();
+                        platform::linux_x11::dispatch_pointer_move(&bar_sw, host.scale, x, y);
+                        let cur_h = hovered_id.get();
+                        host.set_cursor_hand(cur_h >= 0);
+                        if cur_h != prev_h {
+                            need_bar_paint = true;
+                        }
+                    }
+                    BarEvent::Leave => {
+                        let prev_h = hovered_id.get();
+                        platform::linux_x11::dispatch_pointer_exit(&bar_sw);
+                        hovered_id.set(-1);
+                        bar.set_hovered_chip_id(-1);
+                        host.set_cursor_hand(false);
+                        if prev_h != -1 {
+                            need_bar_paint = true;
+                        }
+                    }
+                    BarEvent::ButtonPress { button, x, y } => {
+                        swallow_release = false;
+                        if button == 1 {
+                            platform::linux_x11::dispatch_pointer_left(&bar_sw, host.scale, x, y);
+                            let hit = pending_click.replace(-1);
+                            if hit == SVG_BOW {
+                                let path = core_ffi::cfg_string(cfg_str::PET_PATH);
+                                if core_ffi::pet_usable(&path) {
+                                    if core_ffi::pet_running(&path) {
+                                        core_ffi::pet_stop(&path);
+                                    } else {
+                                        spawn_detached(&path, None);
+                                    }
+                                }
+                            } else if hit == SVG_DIAMOND {
+                                pending_board_toggle = 1;
+                            } else if hit == SVG_GAUGE {
+                                pending_board_toggle = 2;
+                            }
+                            need_bar_paint = true;
+                        }
+                    }
+                    BarEvent::ButtonRelease {
+                        button,
+                        x_root,
+                        y_root,
+                    } => {
+                        if button == 3 {
+                            if swallow_release {
+                                swallow_release = false;
+                                continue;
+                            }
+                            let choice = open_menu(&host, x_root, y_root, &theme);
+                            match choice {
+                                MENU_DISMISSED_BY_PRESS => swallow_release = true,
+                                MENU_TOKEN_DASH => pending_board_toggle = 1,
+                                MENU_SUBS_DASH => pending_board_toggle = 2,
+                                MENU_AUTO_START => {
+                                    if let Some(enabled) = autostart_enabled() {
+                                        let _ = Command::new("systemctl")
+                                            .args([
+                                                "--user",
+                                                if enabled { "disable" } else { "enable" },
+                                                "chocobar",
+                                            ])
+                                            .status();
+                                    }
+                                }
+                                MENU_EDIT => {
+                                    let ed = env::var("EDITOR").unwrap_or_else(|_| "xdg-open".into());
+                                    spawn_detached(&ed, Some(&cfg_path));
+                                }
+                                MENU_OPEN_DIR => {
+                                    let dir = config_dir_of(&cfg_path);
+                                    spawn_detached("xdg-open", Some(&dir));
+                                }
+                                MENU_UPDATES => {
+                                    spawn_detached(
+                                        "xdg-open",
+                                        Some("https://github.com/mnsky-tyan/chocobar/releases/latest"),
+                                    );
+                                }
+                                MENU_RELOAD => {
+                                    cfg_id = reload_config(&cfg_path, &mut geom);
+                                    theme = build_theme();
+                                    bar.set_theme(theme.clone());
+                                    populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
+                                    update_geometry(&mut host, &bar, &geom, Instant::now());
+                                    need_board_paint = true;
+                                }
+                                MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
+                                _ => {}
+                            }
+                            need_bar_paint = true;
+                        }
+                    }
+                },
+            }
+        }
+
+        // Process board callbacks (close / refresh / heatmap day selection).
+        if let Some(board) = active_board.as_mut() {
+            match board {
+                ActiveBoard::Token {
+                    handle,
+                    win,
+                    selected_day,
+                    dirty_data,
+                    pending_close,
+                    pending_refresh,
+                    hover_cell,
+                    shown_ver,
                     ..
                 } => {
-                    if button == 3 {
-                        if swallow_release {
-                            swallow_release = false;
-                            continue;
+                    if pending_close.replace(false) {
+                        close_board_now = true;
+                    }
+                    if pending_refresh.replace(false) {
+                        win.set_busy(true);
+                        scan_if_due(
+                            Instant::now(),
+                            true,
+                            &mut last_scan,
+                            &mut last_scan_epoch,
+                            &mut tok_ready,
+                            &mut tok_today,
+                        );
+                        dirty_data.set(true);
+                        need_bar_paint = true;
+                    }
+                    let cur_ver = core_ffi::tok_data_version();
+                    if dirty_data.replace(false) || cur_ver != *shown_ver {
+                        *shown_ver = cur_ver;
+                        boards::populate_token_dash(win, selected_day.get(), last_scan_epoch, false);
+                        let fit_h = win.get_content_height().max(260.0) as f64;
+                        host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
+                        need_board_paint = true;
+                    }
+                    let _ = hover_cell.get();
+                }
+                ActiveBoard::Subs {
+                    handle,
+                    win,
+                    pending_close,
+                    pending_refresh,
+                    shown_epoch,
+                    busy_until,
+                    busy_from_epoch,
+                    ..
+                } => {
+                    if pending_close.replace(false) {
+                        close_board_now = true;
+                    }
+                    if pending_refresh.replace(false) {
+                        *busy_from_epoch = core_ffi::subs_fetched_epoch_ms();
+                        *busy_until = Some(Instant::now() + Duration::from_secs(12));
+                        core_ffi::subs_refetch_now();
+                        win.set_busy(true);
+                        need_board_paint = true;
+                    }
+                    let cur_ep = core_ffi::subs_fetched_epoch_ms();
+                    let still_busy = if let Some(deadline) = *busy_until {
+                        if cur_ep != *busy_from_epoch || Instant::now() >= deadline {
+                            *busy_until = None;
+                            false
+                        } else {
+                            true
                         }
-                        let choice = open_menu(&host, x_root, y_root, &theme);
-                        match choice {
-                            MENU_DISMISSED_BY_PRESS => {
-                                swallow_release = true;
-                            }
-                            MENU_TOKEN_DASH => {
-                                eprintln!("chocobar-slint: token dashboard not ported in PoC yet");
-                            }
-                            MENU_SUBS_DASH => {
-                                eprintln!("chocobar-slint: subscription board not ported in PoC yet");
-                            }
-                            MENU_AUTO_START => {
-                                if let Some(enabled) = autostart_enabled() {
-                                    let _ = Command::new("systemctl")
-                                        .args([
-                                            "--user",
-                                            if enabled { "disable" } else { "enable" },
-                                            "chocobar",
-                                        ])
-                                        .status();
-                                }
-                            }
-                            MENU_EDIT => {
-                                let ed = env::var("EDITOR").unwrap_or_else(|_| "xdg-open".into());
-                                spawn_detached(&ed, Some(&cfg_path));
-                            }
-                            MENU_OPEN_DIR => {
-                                let dir = config_dir_of(&cfg_path);
-                                spawn_detached("xdg-open", Some(&dir));
-                            }
-                            MENU_UPDATES => {
-                                spawn_detached(
-                                    "xdg-open",
-                                    Some("https://github.com/mnsky-tyan/chocobar/releases/latest"),
-                                );
-                            }
-                            MENU_RELOAD => {
-                                cfg_id = reload_config(&cfg_path, &mut geom);
-                                theme = build_theme();
-                                bar.set_theme(theme.clone());
-                                populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
-                                update_geometry(&mut host, &bar, &geom, Instant::now());
-                            }
-                            MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
-                            _ => {}
-                        }
-                        need_paint = true;
+                    } else {
+                        false
+                    };
+                    if cur_ep != *shown_epoch || (!still_busy && win.get_busy()) {
+                        *shown_epoch = cur_ep;
+                        boards::populate_subs_board(win, still_busy);
+                        let fit_h = win.get_content_height().max(220.0) as f64;
+                        host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
+                        need_board_paint = true;
                     }
                 }
             }
+        }
+
+        if close_board_now
+            && let Some(cur) = active_board.take()
+        {
+            host.close_board(match cur {
+                ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
+            });
+            need_board_paint = false;
+        }
+        if pending_board_toggle != 0 {
+            toggle_board(&mut active_board, pending_board_toggle, &host, last_scan_epoch);
+            need_board_paint = false;
         }
 
         let now = Instant::now();
@@ -941,14 +1346,36 @@ fn main() {
                 }
             }
             metrics = core_ffi::metrics_poll();
-            scan_if_due(now, &mut last_scan, &mut tok_ready, &mut tok_today);
+            scan_if_due(
+                now,
+                false,
+                &mut last_scan,
+                &mut last_scan_epoch,
+                &mut tok_ready,
+                &mut tok_today,
+            );
             populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
             update_geometry(&mut host, &bar, &geom, now);
-            need_paint = true;
+            need_bar_paint = true;
         }
 
-        if need_paint && !host.hidden {
+        if need_bar_paint && !host.hidden {
             host.present_slint(&bar_sw);
         }
+        if need_board_paint
+            && let Some(board) = active_board.as_mut()
+        {
+            match board {
+                ActiveBoard::Token { handle, sw, .. } | ActiveBoard::Subs { handle, sw, .. } => {
+                    host.board_present_slint(handle, sw);
+                }
+            }
+        }
+    }
+
+    if let Some(cur) = active_board.take() {
+        host.close_board(match cur {
+            ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
+        });
     }
 }

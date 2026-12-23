@@ -101,6 +101,8 @@ fn main() {
     println!("cargo:rerun-if-changed=ui/app.slint");
     println!("cargo:rerun-if-changed=ui/bar.slint");
     println!("cargo:rerun-if-changed=ui/menu.slint");
+    println!("cargo:rerun-if-changed=ui/dash.slint");
+    println!("cargo:rerun-if-changed=ui/subs.slint");
     println!("cargo:rerun-if-changed=assets/ComicNeue-Regular.otf");
     println!("cargo:rerun-if-changed=assets/ComicNeue-Bold.otf");
     println!("cargo:rerun-if-changed=src/c_bridge.c");
