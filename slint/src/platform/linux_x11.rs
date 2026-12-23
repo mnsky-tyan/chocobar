@@ -397,8 +397,9 @@ impl X11Host {
             }
             self.region =
                 xfixes::XFixesCreateRegion(self.dpy, rects.as_ptr() as *mut xlib::XRectangle, rects.len() as c_int);
-            // ShapeBounding = 0
-            xfixes::XFixesSetWindowShapeRegion(self.dpy, self.win, 0, 0, 0, self.region);
+            // ShapeInput (2): keeps transparent corners click-through while letting
+            // Slint's anti-aliased ARGB alpha round the visual corners without clipping.
+            xfixes::XFixesSetWindowShapeRegion(self.dpy, self.win, 2, 0, 0, self.region);
             xlib::XFlush(self.dpy);
         }
     }
@@ -650,7 +651,8 @@ impl X11Host {
                 rects.as_ptr() as *mut xlib::XRectangle,
                 rects.len() as c_int,
             );
-            xfixes::XFixesSetWindowShapeRegion(self.dpy, mwin, 0, 0, 0, rg);
+            // ShapeInput (2) keeps rounded-corner alpha unclipped and click-through.
+            xfixes::XFixesSetWindowShapeRegion(self.dpy, mwin, 2, 0, 0, rg);
             if self.cur_arrow != 0 {
                 xlib::XDefineCursor(self.dpy, mwin, self.cur_arrow);
             }
