@@ -68,7 +68,7 @@ jobs:
           $p = Start-Process -FilePath .\target\release\chocobar-slint.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput ver.txt -RedirectStandardError err.txt
           $out = (Get-Content ver.txt -Raw).Trim()
           Write-Host "exit=$($p.ExitCode) version=$out"
-          if ($p.ExitCode -ne 0 -or -not ($out -match "slint-poc")) {
+          if ($p.ExitCode -ne 0 -or -not ($out -match "slint")) {
             if (Test-Path err.txt) { Get-Content err.txt }
             exit 1
           }

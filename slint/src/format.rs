@@ -102,7 +102,26 @@ pub fn resolve_font_family(cfg_stack: &str) -> String {
     if first.is_empty() {
         return "Comic Neue".to_string();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let lower = first.to_ascii_lowercase();
+        if lower == "segoe print" || lower == "segoe script" || lower == "comic sans ms" {
+            let found = std::process::Command::new("fc-match")
+                .args(["-f", "%{family}", first])
+                .output()
+                .ok()
+                .map(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .split(',')
+                        .any(|f| f.trim().eq_ignore_ascii_case(first))
+                })
+                .unwrap_or(false);
+            if !found {
+                return "Comic Neue".to_string();
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
     {
         let lower = first.to_ascii_lowercase();
         if lower == "segoe print" || lower == "segoe script" || lower == "comic sans ms" {

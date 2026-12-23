@@ -224,6 +224,7 @@ unsafe extern "C" {
     fn cbSvgFlattenAll();
     fn cbSvgFlatById(id: c_int, nparts: *mut c_int) -> *const SvgFlat;
 
+    #[allow(dead_code)]
     fn cbBridgeVersion() -> *const c_char;
     fn cbBridgeLoadConfigUtf8(path: *const c_char) -> c_int;
     fn cbBridgeCfgStr(key: c_int, out: *mut c_char, cap: c_int) -> c_int;
@@ -338,6 +339,7 @@ pub fn init_core() {
     }
 }
 
+#[allow(dead_code)]
 pub fn version() -> &'static str {
     unsafe {
         CStr::from_ptr(cbBridgeVersion())

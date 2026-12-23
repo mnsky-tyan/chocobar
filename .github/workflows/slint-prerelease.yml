@@ -1,0 +1,162 @@
+name: Slint Pre-release
+
+# Publishes side-by-side Slint test builds (Linux, Windows MSVC, macOS .app zip)
+# on tags matching vX.Y.Z-slint.N, keeping native v1.x.y releases/latest untouched.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+-slint.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install X11, D-Bus, and curl dev libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxrender-dev libxfixes-dev libxcursor-dev \
+            libdbus-1-dev libcurl4-openssl-dev libfontconfig1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        working-directory: slint
+        run: |
+          export CHOCOBAR_SLINT_VERSION="${GITHUB_REF_NAME#v}"
+          cargo build -j 8 --release
+          cp target/release/chocobar-slint target/release/chocobar-linux-slint
+
+      - name: Verify version and linked graphics libs
+        working-directory: slint
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          got=$(./target/release/chocobar-linux-slint --version)
+          echo "tag=$want bin=$got"
+          [ "$got" = "$want" ] || { echo "FAIL: version mismatch"; exit 1; }
+          ! ldd ./target/release/chocobar-linux-slint | grep -iE "cairo|libGL|vulkan|wayland|libQt"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chocobar-linux-slint
+          path: slint/target/release/chocobar-linux-slint
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary (MSVC)
+        working-directory: slint
+        shell: pwsh
+        run: |
+          $env:CHOCOBAR_SLINT_VERSION = $env:GITHUB_REF_NAME.TrimStart('v')
+          cargo build -j 8 --release
+          Copy-Item target\release\chocobar-slint.exe target\release\chocobar-windows-slint.exe
+
+      - name: Verify version
+        working-directory: slint
+        shell: pwsh
+        run: |
+          $want = $env:GITHUB_REF_NAME.TrimStart('v')
+          $p = Start-Process -FilePath .\target\release\chocobar-windows-slint.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput ver.txt -RedirectStandardError err.txt
+          $got = (Get-Content ver.txt -Raw).Trim()
+          Write-Host "exit=$($p.ExitCode) tag=$want bin=$got"
+          if ($p.ExitCode -ne 0 -or $got -ne $want) { exit 1 }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chocobar-windows-slint
+          path: slint/target/release/chocobar-windows-slint.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary and package Chocobar.app zip
+        working-directory: slint
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          set -euo pipefail
+          want="${GITHUB_REF_NAME#v}"
+          export CHOCOBAR_SLINT_VERSION="$want"
+          cargo build -j 8 --release
+          got=$(./target/release/chocobar-slint --version)
+          echo "tag=$want bin=$got"
+          [ "$got" = "$want" ] || { echo "FAIL: version mismatch"; exit 1; }
+
+          APP="$RUNNER_TEMP/Chocobar.app"
+          rm -rf "$APP"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/chocobar-slint "$APP/Contents/MacOS/Chocobar"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleName</key>                <string>Chocobar</string>
+              <key>CFBundleDisplayName</key>         <string>Chocobar</string>
+              <key>CFBundleIdentifier</key>          <string>com.mnsky.chocobar</string>
+              <key>CFBundleExecutable</key>          <string>Chocobar</string>
+              <key>CFBundlePackageType</key>         <string>APPL</string>
+              <key>CFBundleShortVersionString</key>  <string>$want</string>
+              <key>CFBundleVersion</key>             <string>$want</string>
+              <key>LSMinimumSystemVersion</key>      <string>13.0</string>
+              <key>LSUIElement</key>                 <true/>
+              <key>NSHighResolutionCapable</key>     <true/>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --sign - "$APP"
+          ditto -c -k --keepParent "$APP" target/release/Chocobar-macos-slint.zip
+          ls -lh target/release/Chocobar-macos-slint.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chocobar-macos-slint
+          path: slint/target/release/Chocobar-macos-slint.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+
+      - name: Create GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lR dist
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --prerelease \
+              --title "Chocobar $GITHUB_REF_NAME (Slint unified UI preview)" \
+              --notes "Side-by-side Slint unified UI pre-release over the shared Chocobar C core. Leaves v1.6.10 as releases/latest. Includes Linux (x86_64 glibc), Windows (x86_64 MSVC GUI exe), and macOS (x86_64 signed Chocobar.app zip, LSUIElement=true)."
+          gh release upload "$GITHUB_REF_NAME" \
+            dist/chocobar-linux-slint/chocobar-linux-slint \
+            dist/chocobar-windows-slint/chocobar-windows-slint.exe \
+            dist/chocobar-macos-slint/Chocobar-macos-slint.zip \
+            --clobber

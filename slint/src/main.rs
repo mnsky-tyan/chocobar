@@ -20,6 +20,7 @@ mod boards;
 mod core_ffi;
 mod custom;
 mod format;
+mod instance;
 mod platform;
 
 slint::include_modules!();
@@ -1213,7 +1214,9 @@ fn main() {
                 use std::io::Write;
                 #[cfg(target_os = "windows")]
                 platform::windows_win32::attach_parent_console();
-                let _ = writeln!(std::io::stdout(), "{}-slint-poc", core_ffi::version());
+                let ver = option_env!("CHOCOBAR_SLINT_VERSION")
+                    .unwrap_or(env!("CARGO_PKG_VERSION"));
+                let _ = writeln!(std::io::stdout(), "{ver}");
                 return;
             }
             "--help" | "-h" => {
@@ -1247,6 +1250,14 @@ fn main() {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
     }
+
+    let _instance_guard = match instance::acquire() {
+        Some(g) => g,
+        None => {
+            eprintln!("chocobar-slint: another instance is already running");
+            return;
+        }
+    };
 
     core_ffi::init_core();
     let mut geom = GeomTracker::new();
