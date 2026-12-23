@@ -131,6 +131,7 @@ extern const wchar_t *cbCfgUserIconNameW(int i);
 extern const wchar_t *cbCfgUserIconDW(int i);
 extern double cbCfgUserIconW(int i);
 extern int cbBridgeUpdNoteW(wchar_t *out, int cb);
+extern int cbBridgeTokAppLabelW(int i, wchar_t *out, int cb);
 
 extern int cbSubsEnabled(void);
 extern void cbSubsStart(void);
@@ -216,6 +217,16 @@ int cbBridgeUpdNote(char *out, int cap) {
     wchar_t w[256];
     w[0] = 0;
     if (!cbBridgeUpdNoteW(w, 256)) {
+        if (out && cap > 0) out[0] = '\0';
+        return 0;
+    }
+    return wideToUtf8(w, out, cap);
+}
+
+int cbBridgeTokAppLabel(int i, char *out, int cap) {
+    wchar_t w[64];
+    w[0] = 0;
+    if (!cbBridgeTokAppLabelW(i, w, 64)) {
         if (out && cap > 0) out[0] = '\0';
         return 0;
     }

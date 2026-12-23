@@ -186,11 +186,6 @@ pub fn app_dot_color(app: &str, pink_deep: (u8, u8, u8), yellow: (u8, u8, u8)) -
     }
 }
 
-/// Soft wash blend of row color into card background (24% tint keeps dark text crisp).
-pub fn row_wash_color(card_bg: (u8, u8, u8), ink: (u8, u8, u8)) -> (u8, u8, u8) {
-    blend_rgb(card_bg, ink, 62) // ~24%
-}
-
 /// Local `HH:MM:SS` timestamp for dashboard and subscription footers.
 pub fn fmt_hms(epoch_sec: i64) -> String {
     let [_, _, _, _, hour, min, sec] = crate::core_ffi::calendar_parts(epoch_sec, false);
@@ -208,12 +203,12 @@ pub fn fmt_hms_local_ms(local_epoch_ms: i64) -> String {
     format!("{:02}:{:02}:{:02}", hour, min, s)
 }
 
-/// Local `YYYY-MM-DD` date string and month index for `now - days_back * 86400`.
-pub fn local_date_for_days_back(now: i64, days_back: i32) -> (String, usize, i32) {
+/// Local `YYYY-MM-DD` date string, month index (0..11), weekday (0=Sun..6=Sat), and day of month (1..31).
+pub fn local_date_for_days_back(now: i64, days_back: i32) -> (String, usize, i32, i32) {
     let ts = now - (days_back as i64) * 86400;
     let [year, mon0, mday, wday, _, _, _] = crate::core_ffi::calendar_parts(ts, false);
     let label = format!("{:04}-{:02}-{:02}", year, mon0 + 1, mday);
-    (label, mon0.clamp(0, 11) as usize, wday)
+    (label, mon0.clamp(0, 11) as usize, wday, mday)
 }
 
 pub const MONTH_NAMES: [&str; 12] = [

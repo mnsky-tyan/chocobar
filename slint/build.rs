@@ -250,6 +250,13 @@ const wchar_t *cbCfgUserIconDW(int i) { return (i >= 0 && i < g_cfg.iconCount &&
 double cbCfgUserIconW(int i) { return (i >= 0 && i < g_cfg.iconCount) ? g_cfg.icons[i].w : 2.2; }
 void cbBridgeUpdStart(void) { updCheckStart(); }
 int cbBridgeUpdNoteW(wchar_t *out, int cb) { return updNote(out, cb); }
+int cbBridgeTokAppLabelW(int i, wchar_t *out, int cb) {
+    if (!out || cb <= 0) return 0;
+    out[0] = 0;
+    if (i < 0 || i >= g_appCount) return 0;
+    appLabelW(i, out, cb);
+    return 1;
+}
 "#,
     );
 

@@ -1076,7 +1076,7 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
                             cell.date_label, cell.total_label
                         )));
                         // Main layout: padT(12) + titlebar(33) + gap(11) + stats(52) + gap(11) + gridY(44).
-                        let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 52.0;
+                        let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 63.0;
                         let ty = 12.0 + 33.0 + 11.0 + 52.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
                         w.set_tooltip_x(tx);
                         w.set_tooltip_y(ty);
@@ -1736,12 +1736,12 @@ fn main() {
                 ActiveBoard::Token {
                     handle,
                     win,
+                    sw,
                     selected_day,
                     dirty_data,
                     pending_close,
                     pending_refresh,
                     shown_ver,
-                    ..
                 } => {
                     if pending_close.replace(false) {
                         close_board_now = true;
@@ -1763,20 +1763,28 @@ fn main() {
                     if dirty_data.replace(false) || cur_ver != *shown_ver {
                         *shown_ver = cur_ver;
                         boards::populate_token_dash(win, selected_day.get(), last_scan_epoch, false);
+                        // Force one layout/render pass before reading content-height so growing back
+                        // from a sparse scoped day to all days never reads the stale slim height.
+                        host.board_present_slint(handle, sw);
                         let fit_h = win.get_content_height().max(260.0) as f64;
+                        let prev_h = handle.h;
                         host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
-                        need_board_paint = true;
+                        if handle.h != prev_h {
+                            need_board_paint = true;
+                        } else {
+                            need_board_paint = false;
+                        }
                     }
                 }
                 ActiveBoard::Subs {
                     handle,
                     win,
+                    sw,
                     pending_close,
                     pending_refresh,
                     shown_epoch,
                     busy_until,
                     busy_from_epoch,
-                    ..
                 } => {
                     if pending_close.replace(false) {
                         close_board_now = true;
@@ -1802,9 +1810,15 @@ fn main() {
                     if cur_ep != *shown_epoch || (!still_busy && win.get_busy()) {
                         *shown_epoch = cur_ep;
                         boards::populate_subs_board(win, still_busy);
+                        host.board_present_slint(handle, sw);
                         let fit_h = win.get_content_height().max(220.0) as f64;
+                        let prev_h = handle.h;
                         host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
-                        need_board_paint = true;
+                        if handle.h != prev_h {
+                            need_board_paint = true;
+                        } else {
+                            need_board_paint = false;
+                        }
                     }
                 }
             }

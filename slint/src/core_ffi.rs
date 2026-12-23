@@ -195,7 +195,6 @@ unsafe extern "C" {
     fn cbTokAppIn(i: c_int) -> c_longlong;
     fn cbTokAppOut(i: c_int) -> c_longlong;
     fn cbTokAppCr(i: c_int) -> c_longlong;
-    #[allow(dead_code)]
     fn cbTokAppCw(i: c_int) -> c_longlong;
     fn cbTokAppReqs(i: c_int) -> c_int;
     fn cbTokModelCount() -> c_int;
@@ -204,7 +203,6 @@ unsafe extern "C" {
     fn cbTokModelIn(i: c_int) -> c_longlong;
     fn cbTokModelOut(i: c_int) -> c_longlong;
     fn cbTokModelCr(i: c_int) -> c_longlong;
-    #[allow(dead_code)]
     fn cbTokModelCw(i: c_int) -> c_longlong;
     fn cbTokModelReqs(i: c_int) -> c_int;
     fn cbTokModelRowCap() -> c_int;
@@ -239,6 +237,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn cbBridgeUpdStart();
     fn cbBridgeUpdNote(out: *mut c_char, cap: c_int) -> c_int;
+    fn cbBridgeTokAppLabel(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeSubsChip(txt: *mut c_char, txt_cap: c_int, tip: *mut c_char, tip_cap: c_int) -> c_int;
     fn cbBridgeSubsProvLabel(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeSubsProvPlan(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
@@ -401,6 +400,15 @@ pub fn tok_app_name(i: i32) -> String {
         }
     }
 }
+pub fn tok_app_label(i: i32) -> String {
+    let mut buf = [0u8; 128];
+    let n = unsafe { cbBridgeTokAppLabel(i, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
+    if n <= 0 {
+        tok_app_name(i)
+    } else {
+        String::from_utf8_lossy(&buf[..n as usize]).into_owned()
+    }
+}
 pub fn tok_app_sum(i: i32) -> i64 {
     unsafe { cbTokAppSum(i) as i64 }
 }
@@ -413,7 +421,6 @@ pub fn tok_app_out(i: i32) -> i64 {
 pub fn tok_app_cr(i: i32) -> i64 {
     unsafe { cbTokAppCr(i) as i64 }
 }
-#[allow(dead_code)]
 pub fn tok_app_cw(i: i32) -> i64 {
     unsafe { cbTokAppCw(i) as i64 }
 }
@@ -445,7 +452,6 @@ pub fn tok_model_out(i: i32) -> i64 {
 pub fn tok_model_cr(i: i32) -> i64 {
     unsafe { cbTokModelCr(i) as i64 }
 }
-#[allow(dead_code)]
 pub fn tok_model_cw(i: i32) -> i64 {
     unsafe { cbTokModelCw(i) as i64 }
 }

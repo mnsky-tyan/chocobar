@@ -4,7 +4,7 @@ use crate::core_ffi::{self, SVG_DIAMOND, SVG_GAUGE, cfg_str};
 use crate::format::{
     MONTH_NAMES, app_dot_color, blend_rgb, donut_arc_commands, fmt_hms, fmt_hms_local_ms,
     fmt_reset_countdown, fmt_tokens, key_color, local_date_for_days_back, parse_hex_color,
-    resolve_font_family, rgb_color, row_wash_color,
+    resolve_font_family, rgb_color,
 };
 use crate::{
     HeatCellData, MonthLabelData, StatCardData, SubsBoardWindow, SubsPanelView, SubsWinView,
@@ -17,6 +17,9 @@ struct Palette {
     bg: (u8, u8, u8),
     card_bg: (u8, u8, u8),
     head_bg: (u8, u8, u8),
+    zebra_bg: (u8, u8, u8),
+    bar_start: (u8, u8, u8),
+    bar_end: (u8, u8, u8),
     border: (u8, u8, u8),
     fg: (u8, u8, u8),
     fg_dim: (u8, u8, u8),
@@ -56,15 +59,21 @@ fn load_palette() -> Palette {
     let ramp = std::array::from_fn(|i| {
         parse_hex_color(&core_ffi::cfg_string(cfg_str::HEAT_0 + i as i32), defaults[i])
     });
-    // Card fill matches docs/img/tokens-dashboard.png: warm soft cream blended lightly onto pinkBg.
-    let card_bg = blend_rgb(bg, defaults[0], 70);
-    let head_bg = blend_rgb(card_bg, pink, 64);
+    // Exact Windows dashResolveTheme() formulas from native/src/p_ui.c:1653-1655 & 1807-1808.
+    let card_bg = blend_rgb(bg, (255, 255, 255), 64);
+    let head_bg = blend_rgb(card_bg, (255, 255, 255), 64);
+    let zebra_bg = blend_rgb(card_bg, bg, 128);
+    let bar_start = blend_rgb(card_bg, pink, 90);
+    let bar_end = blend_rgb(card_bg, pink_deep, 90);
     let font_family = resolve_font_family(&core_ffi::cfg_string(cfg_str::FONT_FAMILY));
 
     Palette {
         bg,
         card_bg,
         head_bg,
+        zebra_bg,
+        bar_start,
+        bar_end,
         border: divider,
         fg,
         fg_dim,
@@ -85,31 +94,37 @@ struct AggRow {
     in_tok: i64,
     out_tok: i64,
     cache_r: i64,
+    cache_w: i64,
     reqs: i32,
     dot: (u8, u8, u8),
 }
 
-fn to_table_rows(mut rows: Vec<AggRow>, card_bg: (u8, u8, u8), limit: Option<usize>) -> (Vec<TableRowData>, usize) {
+fn to_table_rows(
+    mut rows: Vec<AggRow>,
+    limit: Option<usize>,
+) -> (Vec<TableRowData>, usize, bool, bool) {
     rows.sort_by(|a, b| b.sum.cmp(&a.sum).then_with(|| a.label.cmp(&b.label)));
     let total = rows.len();
     let max_sum = rows.first().map(|r| r.sum.max(1)).unwrap_or(1);
     let cap = limit.unwrap_or(total);
     let overflow = total.saturating_sub(cap);
-    let view = rows
+    let slice: Vec<AggRow> = rows.into_iter().take(cap).collect();
+    let has_cr = slice.iter().any(|r| r.cache_r > 0);
+    let has_cw = slice.iter().any(|r| r.cache_w > 0);
+    let view = slice
         .into_iter()
-        .take(cap)
         .map(|r| TableRowData {
             label: SharedString::from(r.label),
             dot_color: rgb_color(r.dot, 255),
-            bar_color: rgb_color(row_wash_color(card_bg, r.dot), 255),
             bar_frac: (r.sum.max(0) as f32) / (max_sum as f32),
             input_str: SharedString::from(fmt_tokens(r.in_tok)),
             output_str: SharedString::from(fmt_tokens(r.out_tok)),
-            cache_str: SharedString::from(fmt_tokens(r.cache_r)),
+            cache_r_str: SharedString::from(fmt_tokens(r.cache_r)),
+            cache_w_str: SharedString::from(fmt_tokens(r.cache_w)),
             calls_str: SharedString::from(r.reqs.to_string()),
         })
         .collect();
-    (view, overflow)
+    (view, overflow, has_cr, has_cw)
 }
 
 pub fn populate_token_dash(
@@ -123,6 +138,9 @@ pub fn populate_token_dash(
 
     dash.set_bg(rgb_color(pal.bg, 255));
     dash.set_card_bg(rgb_color(pal.card_bg, 255));
+    dash.set_zebra_bg(rgb_color(pal.zebra_bg, 255));
+    dash.set_bar_start(rgb_color(pal.bar_start, 255));
+    dash.set_bar_end(rgb_color(pal.bar_end, 255));
     dash.set_border(rgb_color(pal.border, 255));
     dash.set_fg(rgb_color(pal.fg, 255));
     dash.set_fg_dim(rgb_color(pal.fg_dim, 255));
@@ -187,15 +205,16 @@ pub fn populate_token_dash(
     };
 
     let now = core_ffi::now_sec();
-    let (_, _, end_dow) = local_date_for_days_back(now, 0);
+    let (_, _, end_dow, _) = local_date_for_days_back(now, 0);
 
     let mut months = Vec::new();
     let mut last_month: Option<usize> = None;
     for wk in 0..HM_WEEKS {
         let db0 = (HM_WEEKS - 1 - wk) * 7 + end_dow;
         if db0 >= 0 && db0 < days {
-            let (_, m_idx, _) = local_date_for_days_back(now, db0);
-            if last_month != Some(m_idx) {
+            let (_, m_idx, _, mday) = local_date_for_days_back(now, db0);
+            // Match Windows p_ui.c:2127: skip partial trailing month at column 0 so labels never collide.
+            if last_month != Some(m_idx) && mday <= 21 {
                 months.push(MonthLabelData {
                     col: wk,
                     text: SharedString::from(MONTH_NAMES[m_idx]),
@@ -234,7 +253,7 @@ pub fn populate_token_dash(
             } else {
                 4
             };
-            let (date_label, _, _) = local_date_for_days_back(now, days_back);
+            let (date_label, _, _, _) = local_date_for_days_back(now, days_back);
             cells.push(HeatCellData {
                 col: wk,
                 row: dow,
@@ -251,7 +270,7 @@ pub fn populate_token_dash(
 
     let scoped = selected_days_back >= 0 && selected_days_back < days;
     if scoped {
-        let (dstr, _, _) = local_date_for_days_back(now, selected_days_back);
+        let (dstr, _, _, _) = local_date_for_days_back(now, selected_days_back);
         let dtot = core_ffi::tok_day_total(days - 1 - selected_days_back).max(0);
         dash.set_scope_badge(SharedString::from(dstr.clone()));
         dash.set_selected_day_summary(SharedString::from(format!(
@@ -267,16 +286,17 @@ pub fn populate_token_dash(
     let app_n = core_ffi::tok_app_count();
     let mut apps = Vec::new();
     for i in 0..app_n {
-        let name = core_ffi::tok_app_name(i);
-        let (sum, in_t, out_t, cr, reqs) = if scoped {
-            let (s, ii, oo, c, _cw, rq) = core_ffi::tok_day_app(selected_days_back, i);
-            (s, ii, oo, c, rq)
+        let raw_name = core_ffi::tok_app_name(i);
+        let label = core_ffi::tok_app_label(i);
+        let (sum, in_t, out_t, cr, cw, reqs) = if scoped {
+            core_ffi::tok_day_app(selected_days_back, i)
         } else {
             (
                 core_ffi::tok_app_sum(i),
                 core_ffi::tok_app_in(i),
                 core_ffi::tok_app_out(i),
                 core_ffi::tok_app_cr(i),
+                core_ffi::tok_app_cw(i),
                 core_ffi::tok_app_reqs(i),
             )
         };
@@ -284,32 +304,35 @@ pub fn populate_token_dash(
             continue;
         }
         apps.push(AggRow {
-            dot: app_dot_color(&name, pal.pink_deep, pal.yellow),
-            label: name,
+            dot: app_dot_color(&raw_name, pal.pink_deep, pal.yellow),
+            label,
             sum,
             in_tok: in_t,
             out_tok: out_t,
             cache_r: cr,
+            cache_w: cw,
             reqs,
         });
     }
-    let (app_rows, _) = to_table_rows(apps, pal.card_bg, Some(10));
+    let (app_rows, _, app_cr, app_cw) = to_table_rows(apps, Some(10));
+    dash.set_app_cache_r(app_cr);
+    dash.set_app_cache_w(app_cw);
     dash.set_app_rows(ModelRc::new(VecModel::from(app_rows)));
 
-    // BY MODEL (scoped to selected day + stable keyColor per model label)
+    // BY MODEL (scoped to selected day + distinct keyColor dot, theme-pink gradient bar)
     let mdl_n = core_ffi::tok_model_count();
     let mut models = Vec::new();
     for i in 0..mdl_n {
         let label = core_ffi::tok_model_label(i);
-        let (sum, in_t, out_t, cr, reqs) = if scoped {
-            let (s, ii, oo, c, _cw, rq) = core_ffi::tok_day_model(selected_days_back, i);
-            (s, ii, oo, c, rq)
+        let (sum, in_t, out_t, cr, cw, reqs) = if scoped {
+            core_ffi::tok_day_model(selected_days_back, i)
         } else {
             (
                 core_ffi::tok_model_sum(i),
                 core_ffi::tok_model_in(i),
                 core_ffi::tok_model_out(i),
                 core_ffi::tok_model_cr(i),
+                core_ffi::tok_model_cw(i),
                 core_ffi::tok_model_reqs(i),
             )
         };
@@ -323,11 +346,14 @@ pub fn populate_token_dash(
             in_tok: in_t,
             out_tok: out_t,
             cache_r: cr,
+            cache_w: cw,
             reqs,
         });
     }
     let mdl_cap = core_ffi::tok_model_row_cap() as usize;
-    let (model_rows, overflow) = to_table_rows(models, pal.card_bg, Some(mdl_cap));
+    let (model_rows, overflow, mdl_cr, mdl_cw) = to_table_rows(models, Some(mdl_cap));
+    dash.set_model_cache_r(mdl_cr);
+    dash.set_model_cache_w(mdl_cw);
     dash.set_model_rows(ModelRc::new(VecModel::from(model_rows)));
     dash.set_more_models_text(if overflow > 0 {
         SharedString::from(format!("+{overflow} more models"))
@@ -348,7 +374,8 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
     subs.set_bg(rgb_color(pal.bg, 255));
     subs.set_card_bg(rgb_color(pal.card_bg, 255));
     subs.set_head_bg(rgb_color(pal.head_bg, 255));
-    subs.set_track_color(rgb_color(blend_rgb(pal.card_bg, pal.border, 128), 255));
+    // Exact Windows track blend from p_ui.c:2562: blendCr(t.card, t.dim, 31)
+    subs.set_track_color(rgb_color(blend_rgb(pal.card_bg, pal.fg_dim, 31), 255));
     subs.set_border(rgb_color(pal.border, 255));
     subs.set_fg(rgb_color(pal.fg, 255));
     subs.set_fg_dim(rgb_color(pal.fg_dim, 255));
@@ -378,29 +405,35 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
             let (stale, wins) = core_ffi::subs_prov_wins(i);
             let dot = pal.ramp[(i as usize) % pal.ramp.len()];
 
-            let (pill_text, pill_col) = if wins.is_empty() {
-                ("NO DATA", pal.fg_dim)
-            } else if stale {
-                ("STALE", pal.warn)
+            // Exact Windows pill logic from native/src/p_ui.c:2498-2514
+            let mut lowest = 1000;
+            let mut any_w = false;
+            for w in &wins {
+                if w.rem < 0 {
+                    continue;
+                }
+                any_w = true;
+                if w.rem < lowest {
+                    lowest = w.rem;
+                }
+            }
+            let (has_pill, pill_text, pill_col, pill_bg) = if stale {
+                (true, "STALE", pal.yellow, blend_rgb(pal.head_bg, pal.yellow, 31))
+            } else if !any_w {
+                (false, "", pal.fg_dim, pal.head_bg)
+            } else if lowest <= 0 {
+                (true, "CAPPED", pal.warn, blend_rgb(pal.head_bg, pal.warn, 20))
+            } else if lowest <= 10 {
+                (true, "NEAR CAP", pal.warn, blend_rgb(pal.head_bg, pal.warn, 20))
             } else {
-                ("OK", pal.good)
+                (true, "OK", pal.good, blend_rgb(pal.head_bg, pal.good, 20))
             };
 
             let win_views: Vec<SubsWinView> = wins
                 .into_iter()
                 .map(|w| {
-                    let rem = if w.rem >= 0 {
-                        w.rem.clamp(0, 100)
-                    } else {
-                        (100 - w.pct).clamp(0, 100)
-                    };
-                    let arc_col = if rem <= 20 {
-                        pal.warn
-                    } else if rem <= 40 {
-                        pal.pink_deep
-                    } else {
-                        pal.pink_deep
-                    };
+                    let unk = w.rem < 0;
+                    let rem = if unk { 0 } else { w.rem.clamp(0, 100) };
                     let credit_line = if w.used >= 0 && w.total > 0 {
                         let left = (w.total - w.used).max(0);
                         format!(
@@ -408,29 +441,48 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
                             core_ffi::subs_fmt_num(left as i64),
                             core_ffi::subs_fmt_num(w.total as i64)
                         )
+                    } else if w.pct < 0 {
+                        "reset-only pool".to_string()
                     } else {
                         format!("{}% used", w.pct.clamp(0, 100))
                     };
                     SubsWinView {
                         label: SharedString::from(w.label.to_ascii_uppercase()),
-                        pct_text: SharedString::from(format!("{rem}%")),
+                        pct_text: SharedString::from(if unk {
+                            "\u{2014}".to_string()
+                        } else {
+                            rem.to_string()
+                        }),
+                        pct_sign: SharedString::from(if unk { "" } else { "%" }),
                         sub_text: SharedString::from("left"),
                         credit_line: SharedString::from(credit_line),
                         reset_line: SharedString::from(fmt_reset_countdown(w.reset_at)),
-                        arc_commands: SharedString::from(donut_arc_commands(rem)),
-                        arc_color: rgb_color(arc_col, 255),
+                        arc_commands: SharedString::from(if unk {
+                            String::new()
+                        } else {
+                            donut_arc_commands(rem)
+                        }),
+                        arc_color: rgb_color(pal.pink_deep, 255),
                     }
                 })
                 .collect();
 
+            let empty_text = if stale {
+                "stale \u{2014} no data yet"
+            } else {
+                "no windows reported"
+            };
             panels.push(SubsPanelView {
                 label: SharedString::from(label),
                 plan: SharedString::from(plan),
                 dot_color: rgb_color(dot, 255),
+                has_pill,
                 pill_text: SharedString::from(pill_text),
                 pill_color: rgb_color(pill_col, 255),
-                pill_border: rgb_color(pill_col, 170),
+                pill_bg: rgb_color(pill_bg, 255),
+                pill_border: rgb_color(pill_col, 255),
                 fetched_time: SharedString::from(fetched_str.clone()),
+                empty_text: SharedString::from(empty_text),
                 windows: ModelRc::new(VecModel::from(win_views)),
             });
         }

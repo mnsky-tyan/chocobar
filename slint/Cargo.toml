@@ -1,6 +1,6 @@
 [package]
 name = "chocobar-slint"
-version = "1.7.0-slint.1"
+version = "1.7.0-slint.2"
 edition = "2024"
 license = "MIT"
 description = "Cross-platform Slint UI proof of concept for Chocobar over the shared C core"

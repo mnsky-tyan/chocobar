@@ -853,25 +853,34 @@ impl X11Host {
     pub fn board_fit_and_center(&self, b: &mut BoardHandle, h_css: f64, radius_css: f64, recenter: bool) {
         let max_h = (self.screen_height() - 40).max(200);
         let new_h = ((h_css * self.scale + 0.5) as i32).clamp(180, max_h);
-        if new_h != b.h {
+        let resized = new_h != b.h;
+        if resized {
             b.h = new_h;
             b.pixels.resize((b.w * b.h) as usize, BgraPremul::default());
-            unsafe {
-                xlib::XResizeWindow(self.dpy, b.win, b.w as c_uint, b.h as c_uint);
-            }
         }
         if recenter {
             b.x = ((self.screen_width() - b.w) / 2).max(0);
             b.y = ((self.screen_height() - b.h) / 2).max(0);
+        }
+        if resized || recenter {
             unsafe {
                 let mut sh: xlib::XSizeHints = mem::zeroed();
-                sh.flags = xlib::USPosition | xlib::PPosition | xlib::USSize | xlib::PSize;
-                sh.x = b.x;
-                sh.y = b.y;
+                sh.flags = xlib::USSize | xlib::PSize;
                 sh.width = b.w;
                 sh.height = b.h;
+                if recenter {
+                    sh.flags |= xlib::USPosition | xlib::PPosition;
+                    sh.x = b.x;
+                    sh.y = b.y;
+                }
                 xlib::XSetWMNormalHints(self.dpy, b.win, &mut sh);
-                xlib::XMoveWindow(self.dpy, b.win, b.x, b.y);
+                if resized {
+                    xlib::XResizeWindow(self.dpy, b.win, b.w as c_uint, b.h as c_uint);
+                }
+                if recenter {
+                    xlib::XMoveWindow(self.dpy, b.win, b.x, b.y);
+                }
+                xlib::XFlush(self.dpy);
             }
         }
         self.board_apply_shape(b, radius_css);
