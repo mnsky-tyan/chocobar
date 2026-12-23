@@ -331,8 +331,10 @@ unsafe extern "system" {
     ) -> c_long;
     fn RegDeleteValueW(hKey: *mut c_void, lpValueName: *const u16) -> c_long;
     fn RegCloseKey(hKey: *mut c_void) -> c_long;
+    fn GetStdHandle(nStdHandle: DWORD) -> *mut c_void;
     fn AttachConsole(dwProcessId: DWORD) -> BOOL;
 }
+const STD_OUTPUT_HANDLE: DWORD = 0xFFFF_FFF5;
 
 /// Premultiplied BGRA pixel layout matching Win32 32-bpp top-down DIBs for `UpdateLayeredWindow`.
 #[repr(C)]
@@ -1557,7 +1559,10 @@ pub fn autostart_heal() {
 
 pub fn attach_parent_console() {
     unsafe {
-        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        let h = GetStdHandle(STD_OUTPUT_HANDLE);
+        if h.is_null() || h == (-1isize as *mut c_void) {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
     }
 }
 

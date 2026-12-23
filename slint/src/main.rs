@@ -1210,19 +1210,22 @@ fn main() {
     while i < args.len() {
         match args[i].as_str() {
             "--version" => {
+                use std::io::Write;
                 #[cfg(target_os = "windows")]
                 platform::windows_win32::attach_parent_console();
-                println!("{}-slint-poc", core_ffi::version());
+                let _ = writeln!(std::io::stdout(), "{}-slint-poc", core_ffi::version());
                 return;
             }
             "--help" | "-h" => {
+                use std::io::Write;
                 #[cfg(target_os = "windows")]
                 platform::windows_win32::attach_parent_console();
-                println!("chocobar-slint [--config PATH] [--open-dash|--open-subs]");
-                println!("  Rust + Slint unified UI over the shared Chocobar C core");
-                println!("  --version    print version and exit");
-                println!("  --open-dash  open Token Usage board on startup");
-                println!("  --open-subs  open Subscriptions board on startup");
+                let mut out = std::io::stdout();
+                let _ = writeln!(out, "chocobar-slint [--config PATH] [--open-dash|--open-subs]");
+                let _ = writeln!(out, "  Rust + Slint unified UI over the shared Chocobar C core");
+                let _ = writeln!(out, "  --version    print version and exit");
+                let _ = writeln!(out, "  --open-dash  open Token Usage board on startup");
+                let _ = writeln!(out, "  --open-subs  open Subscriptions board on startup");
                 return;
             }
             "--open-dash" => startup_board = 1,

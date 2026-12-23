@@ -65,9 +65,14 @@ jobs:
         working-directory: slint
         shell: pwsh
         run: |
-          $out = & .\target\release\chocobar-slint.exe --version
-          Write-Host "version: $out"
-          if (-not ($out -match "slint-poc")) { exit 1 }
+          $p = Start-Process -FilePath .\target\release\chocobar-slint.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput ver.txt -RedirectStandardError err.txt
+          $out = (Get-Content ver.txt -Raw).Trim()
+          Write-Host "exit=$($p.ExitCode) version=$out"
+          if ($p.ExitCode -ne 0 -or -not ($out -match "slint-poc")) {
+            if (Test-Path err.txt) { Get-Content err.txt }
+            exit 1
+          }
+          Get-Item .\target\release\chocobar-slint.exe | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v7
         with:
@@ -76,7 +81,7 @@ jobs:
           retention-days: 14
 
   macos:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
