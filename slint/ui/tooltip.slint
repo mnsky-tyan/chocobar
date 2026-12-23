@@ -1,0 +1,29 @@
+export component TooltipWindow inherits Window {
+    in property <string> text: "";
+    in property <string> font-family: "";
+    in property <length> font-size: 12px;
+    out property <length> content-width: label.preferred-width + 16px;
+    out property <length> content-height: label.preferred-height + 10px;
+
+    background: transparent;
+    no-frame: true;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #ffffff;
+        border-width: 1px;
+        border-color: #c8c8c8;
+
+        label := Text {
+            x: 8px;
+            y: 5px;
+            text: root.text;
+            color: #1f1f1f;
+            font-family: root.font-family;
+            font-size: root.font-size;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+        }
+    }
+}

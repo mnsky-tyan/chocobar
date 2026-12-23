@@ -176,9 +176,11 @@ pub enum BarEvent {
     Expose,
     ButtonPress { button: u32, x: i32, y: i32 },
     ButtonRelease { button: u32, x_root: i32, y_root: i32 },
-    Motion { x: i32, y: i32 },
+    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
     Leave,
     Configure { w: i32, h: i32 },
+    #[allow(dead_code)]
+    TrayClick { button: u32, x_root: i32, y_root: i32 },
 }
 
 pub enum BoardEvent {
@@ -232,6 +234,10 @@ pub struct X11Host {
     cur_hand: xlib::Cursor,
     cur_is_hand: bool,
     pixels: Vec<BgraPremul>,
+    tip_win: xlib::Window,
+    tip_gc: xlib::GC,
+    tip_text: String,
+    tip_pixels: Vec<BgraPremul>,
 }
 
 impl X11Host {
@@ -390,6 +396,10 @@ impl X11Host {
                 cur_hand,
                 cur_is_hand: false,
                 pixels: vec![BgraPremul::default(); (w * h) as usize],
+                tip_win: 0,
+                tip_gc: ptr::null_mut(),
+                tip_text: String::new(),
+                tip_pixels: Vec::new(),
             })
         }
     }
@@ -541,6 +551,126 @@ impl X11Host {
         }
         self.cur_is_hand = hand;
     }
+
+    pub fn show_tooltip(
+        &mut self,
+        text: &str,
+        cx: i32,
+        cy: i32,
+        tip_win: &crate::TooltipWindow,
+        sw: &MinimalSoftwareWindow,
+    ) {
+        if text.is_empty() {
+            self.hide_tooltip();
+            return;
+        }
+        if self.tip_win == 0 {
+            unsafe {
+                let mut swa: xlib::XSetWindowAttributes = mem::zeroed();
+                swa.override_redirect = xlib::True;
+                swa.background_pixel = 0;
+                swa.border_pixel = 0;
+                swa.colormap = self.cmap;
+                swa.event_mask = 0;
+                let tw = xlib::XCreateWindow(
+                    self.dpy,
+                    self.root,
+                    0,
+                    0,
+                    16,
+                    16,
+                    0,
+                    32,
+                    xlib::InputOutput as c_uint,
+                    self.visual,
+                    xlib::CWOverrideRedirect
+                        | xlib::CWBackPixel
+                        | xlib::CWBorderPixel
+                        | xlib::CWColormap
+                        | xlib::CWEventMask,
+                    &mut swa,
+                );
+                if tw == 0 {
+                    return;
+                }
+                // Empty ShapeInput region keeps tooltip completely click-through.
+                let empty = xfixes::XFixesCreateRegion(self.dpy, ptr::null_mut(), 0);
+                if empty != 0 {
+                    xfixes::XFixesSetWindowShapeRegion(self.dpy, tw, 2, 0, 0, empty);
+                    xfixes::XFixesDestroyRegion(self.dpy, empty);
+                }
+                let mut cls_hint = xlib::XClassHint {
+                    res_name: CString::new("chocobar-tip").unwrap().into_raw(),
+                    res_class: CString::new("ChocobarTip").unwrap().into_raw(),
+                };
+                xlib::XSetClassHint(self.dpy, tw, &mut cls_hint);
+                drop(CString::from_raw(cls_hint.res_name));
+                drop(CString::from_raw(cls_hint.res_class));
+                self.tip_win = tw;
+                self.tip_gc = xlib::XCreateGC(self.dpy, tw, 0, ptr::null_mut());
+            }
+        }
+        tip_win.set_text(slint::SharedString::from(text));
+        sw.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: self.scale as f32,
+        });
+        let w = ((tip_win.get_content_width().max(24.0) as f64) * self.scale + 0.5) as i32;
+        let h = ((tip_win.get_content_height().max(18.0) as f64) * self.scale + 0.5) as i32;
+        let scr_w = self.screen_width();
+        let scr_h = unsafe { xlib::XDisplayHeight(self.dpy, self.screen) };
+        let mut x = cx + (6.0 * self.scale) as i32;
+        let mut y = cy + (16.0 * self.scale) as i32;
+        if x + w > scr_w {
+            x = cx - w - (6.0 * self.scale) as i32;
+        }
+        if y + h > scr_h {
+            y = cy - h - (14.0 * self.scale) as i32;
+        }
+        x = x.max(0);
+        y = y.max(0);
+        let needed = (w * h) as usize;
+        if self.tip_pixels.len() != needed {
+            self.tip_pixels.resize(needed, BgraPremul::default());
+        }
+        self.tip_pixels.fill(BgraPremul::default());
+        sw.set_size(PhysicalSize::new(w as u32, h as u32));
+        sw.request_redraw();
+        sw.draw_if_needed(|renderer| {
+            renderer.render(&mut self.tip_pixels, w as usize);
+        });
+        unsafe {
+            xlib::XMoveResizeWindow(self.dpy, self.tip_win, x, y, w as c_uint, h as c_uint);
+            // Map before XPutImage so 32-bit ARGB contents survive on Xvfb.
+            xlib::XMapRaised(self.dpy, self.tip_win);
+        }
+        put_bgra_image(
+            self.dpy,
+            self.tip_win,
+            self.tip_gc,
+            self.visual,
+            w,
+            h,
+            &mut self.tip_pixels,
+        );
+        unsafe {
+            xlib::XRaiseWindow(self.dpy, self.tip_win);
+            xlib::XFlush(self.dpy);
+        }
+        self.tip_text = text.to_string();
+    }
+
+    pub fn hide_tooltip(&mut self) {
+        if self.tip_win == 0 || self.tip_text.is_empty() {
+            return;
+        }
+        self.tip_text.clear();
+        unsafe {
+            xlib::XUnmapWindow(self.dpy, self.tip_win);
+            xlib::XFlush(self.dpy);
+        }
+    }
+
+    pub fn sync_tray(&mut self, _show: bool, _tip: &str) {}
 
     pub fn present_slint(&mut self, sw: &MinimalSoftwareWindow) {
         sw.dispatch_event(WindowEvent::ScaleFactorChanged {
@@ -954,6 +1084,8 @@ impl X11Host {
                     xlib::MotionNotify => out.push(RoutedEvent::Bar(BarEvent::Motion {
                         x: ev.motion.x,
                         y: ev.motion.y,
+                        x_root: ev.motion.x_root,
+                        y_root: ev.motion.y_root,
                     })),
                     xlib::LeaveNotify => out.push(RoutedEvent::Bar(BarEvent::Leave)),
                     xlib::ConfigureNotify => out.push(RoutedEvent::Bar(BarEvent::Configure {
@@ -1035,6 +1167,13 @@ impl X11Host {
             );
             // ShapeInput (2) keeps rounded-corner alpha unclipped and click-through.
             xfixes::XFixesSetWindowShapeRegion(self.dpy, mwin, 2, 0, 0, rg);
+            let mut cls_hint = xlib::XClassHint {
+                res_name: CString::new("chocobar-menu").unwrap().into_raw(),
+                res_class: CString::new("ChocobarMenu").unwrap().into_raw(),
+            };
+            xlib::XSetClassHint(self.dpy, mwin, &mut cls_hint);
+            drop(CString::from_raw(cls_hint.res_name));
+            drop(CString::from_raw(cls_hint.res_class));
             if self.cur_arrow != 0 {
                 xlib::XDefineCursor(self.dpy, mwin, self.cur_arrow);
             }
@@ -1225,6 +1364,12 @@ impl X11Host {
 impl Drop for X11Host {
     fn drop(&mut self) {
         unsafe {
+            if self.tip_win != 0 {
+                if !self.tip_gc.is_null() {
+                    xlib::XFreeGC(self.dpy, self.tip_gc);
+                }
+                xlib::XDestroyWindow(self.dpy, self.tip_win);
+            }
             if self.region != 0 {
                 xfixes::XFixesDestroyRegion(self.dpy, self.region);
             }

@@ -48,6 +48,7 @@ const CS_HREDRAW: UINT = 0x0002;
 const CS_VREDRAW: UINT = 0x0001;
 const WS_POPUP: DWORD = 0x8000_0000;
 const WS_EX_TOPMOST: DWORD = 0x0000_0008;
+const WS_EX_TRANSPARENT: DWORD = 0x0000_0020;
 const WS_EX_TOOLWINDOW: DWORD = 0x0000_0080;
 const WS_EX_LAYERED: DWORD = 0x0008_0000;
 const WS_EX_NOACTIVATE: DWORD = 0x0800_0000;
@@ -85,7 +86,22 @@ const WM_RBUTTONUP: UINT = 0x0205;
 const WM_RBUTTONDOWN: UINT = 0x0204;
 const WM_MOUSELEAVE: UINT = 0x02A3;
 const WM_CAPTURECHANGED: UINT = 0x0215;
+const WM_APP: UINT = 0x8000;
+const WM_TRAY: UINT = WM_APP + 1;
 const TME_LEAVE: DWORD = 0x0000_0002;
+const NIM_ADD: DWORD = 0;
+const NIM_MODIFY: DWORD = 1;
+const NIM_DELETE: DWORD = 2;
+const NIF_MESSAGE: UINT = 0x0000_0001;
+const NIF_ICON: UINT = 0x0000_0002;
+const NIF_TIP: UINT = 0x0000_0004;
+const IDI_APPLICATION: *const u16 = 32512 as *const u16;
+const HKEY_CURRENT_USER: *mut c_void = 0x8000_0001usize as *mut c_void;
+const RRF_RT_REG_SZ: DWORD = 0x0000_0002;
+const KEY_WRITE: DWORD = 0x0002_0006;
+const REG_SZ: DWORD = 1;
+const ERROR_SUCCESS: c_long = 0;
+const ATTACH_PARENT_PROCESS: DWORD = 0xFFFF_FFFF;
 
 const VK_RETURN: usize = 0x0D;
 const VK_ESCAPE: usize = 0x1B;
@@ -177,6 +193,33 @@ struct TRACKMOUSEEVENT {
     dwHoverTime: DWORD,
 }
 
+#[repr(C)]
+struct GUID {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+#[repr(C)]
+struct NOTIFYICONDATAW {
+    cbSize: DWORD,
+    hWnd: HWND,
+    uID: UINT,
+    uFlags: UINT,
+    uCallbackMessage: UINT,
+    hIcon: HICON,
+    szTip: [u16; 128],
+    dwState: DWORD,
+    dwStateMask: DWORD,
+    szInfo: [u16; 256],
+    uVersion: UINT,
+    szInfoTitle: [u16; 64],
+    dwInfoFlags: DWORD,
+    guidItem: GUID,
+    hBalloonIcon: HICON,
+}
+
 unsafe extern "system" {
     fn GetModuleHandleW(lpModuleName: *const u16) -> HINSTANCE;
     fn RegisterClassW(lpWndClass: *const WNDCLASSW) -> ATOM;
@@ -259,6 +302,36 @@ unsafe extern "system" {
     fn SetFocus(hWnd: HWND) -> HWND;
     fn SetProcessDPIAware() -> BOOL;
     fn TrackMouseEvent(lpEventTrack: *mut TRACKMOUSEEVENT) -> BOOL;
+    fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
+    fn Shell_NotifyIconW(dwMessage: DWORD, lpData: *const NOTIFYICONDATAW) -> BOOL;
+    fn GetModuleFileNameW(hModule: HINSTANCE, lpFilename: *mut u16, nSize: DWORD) -> DWORD;
+    fn RegGetValueW(
+        hkey: *mut c_void,
+        lpSubKey: *const u16,
+        lpValue: *const u16,
+        dwFlags: DWORD,
+        pdwType: *mut DWORD,
+        pvData: *mut c_void,
+        pcbData: *mut DWORD,
+    ) -> c_long;
+    fn RegOpenKeyExW(
+        hKey: *mut c_void,
+        lpSubKey: *const u16,
+        ulOptions: DWORD,
+        samDesired: DWORD,
+        phkResult: *mut *mut c_void,
+    ) -> c_long;
+    fn RegSetValueExW(
+        hKey: *mut c_void,
+        lpValueName: *const u16,
+        Reserved: DWORD,
+        dwType: DWORD,
+        lpData: *const u8,
+        cbData: DWORD,
+    ) -> c_long;
+    fn RegDeleteValueW(hKey: *mut c_void, lpValueName: *const u16) -> c_long;
+    fn RegCloseKey(hKey: *mut c_void) -> c_long;
+    fn AttachConsole(dwProcessId: DWORD) -> BOOL;
 }
 
 /// Premultiplied BGRA pixel layout matching Win32 32-bpp top-down DIBs for `UpdateLayeredWindow`.
@@ -314,9 +387,10 @@ pub enum BarEvent {
     Expose,
     ButtonPress { button: u32, x: i32, y: i32 },
     ButtonRelease { button: u32, x_root: i32, y_root: i32 },
-    Motion { x: i32, y: i32 },
+    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
     Leave,
     Configure { w: i32, h: i32 },
+    TrayClick { button: u32, x_root: i32, y_root: i32 },
 }
 
 pub enum BoardEvent {
@@ -409,7 +483,8 @@ unsafe extern "system" fn wnd_proc(
         | WM_RBUTTONDOWN
         | WM_RBUTTONUP
         | WM_MOUSELEAVE
-        | WM_CAPTURECHANGED => {
+        | WM_CAPTURECHANGED
+        | WM_TRAY => {
             let mut pt = POINT::default();
             unsafe { GetCursorPos(&mut pt) };
             EVENT_QUEUE.with(|q| q.borrow_mut().push_back((hwnd, msg, wp, lp, pt.x, pt.y)));
@@ -507,6 +582,11 @@ pub struct Win32Host {
     cur_is_hand: bool,
     pixels: Vec<BgraPremul>,
     class_name: Vec<u16>,
+    tip_win: HWND,
+    tip_text: String,
+    tip_pixels: Vec<BgraPremul>,
+    tray_added: bool,
+    tray_tip: String,
 }
 
 impl Win32Host {
@@ -560,6 +640,11 @@ impl Win32Host {
             cur_is_hand: false,
             pixels: vec![BgraPremul::default(); (w * h) as usize],
             class_name,
+            tip_win: ptr::null_mut(),
+            tip_text: String::new(),
+            tip_pixels: Vec::new(),
+            tray_added: false,
+            tray_tip: String::new(),
         })
     }
 
@@ -740,6 +825,141 @@ impl Win32Host {
         unsafe {
             SetCursor(if hand { self.cur_hand } else { self.cur_arrow });
         }
+    }
+
+    pub fn show_tooltip(
+        &mut self,
+        text: &str,
+        cx: i32,
+        cy: i32,
+        tip_win: &crate::TooltipWindow,
+        sw: &MinimalSoftwareWindow,
+    ) {
+        if text.is_empty() {
+            self.hide_tooltip();
+            return;
+        }
+        if self.tip_win.is_null() {
+            let hw = unsafe {
+                let hinst = GetModuleHandleW(ptr::null());
+                CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                    self.class_name.as_ptr(),
+                    wide("ChocobarTip").as_ptr(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    16,
+                    16,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    hinst,
+                    ptr::null_mut(),
+                )
+            };
+            if hw.is_null() {
+                return;
+            }
+            self.tip_win = hw;
+        }
+        tip_win.set_text(slint::SharedString::from(text));
+        sw.dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: self.scale as f32,
+        });
+        let w = ((tip_win.get_content_width().max(24.0) as f64) * self.scale + 0.5) as i32;
+        let h = ((tip_win.get_content_height().max(18.0) as f64) * self.scale + 0.5) as i32;
+        let scr_w = self.screen_width();
+        let scr_h = self.screen_height();
+        let mut x = cx + (6.0 * self.scale) as i32;
+        let mut y = cy + (16.0 * self.scale) as i32;
+        if x + w > scr_w {
+            x = cx - w - (6.0 * self.scale) as i32;
+        }
+        if y + h > scr_h {
+            y = cy - h - (14.0 * self.scale) as i32;
+        }
+        x = x.max(0);
+        y = y.max(0);
+        let needed = (w * h) as usize;
+        if self.tip_pixels.len() != needed {
+            self.tip_pixels.resize(needed, BgraPremul::default());
+        }
+        self.tip_pixels.fill(BgraPremul::default());
+        sw.set_size(PhysicalSize::new(w as u32, h as u32));
+        sw.request_redraw();
+        sw.draw_if_needed(|renderer| {
+            renderer.render(&mut self.tip_pixels, w as usize);
+        });
+        unsafe {
+            SetWindowPos(
+                self.tip_win,
+                ptr::null_mut(),
+                x,
+                y,
+                w,
+                h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            ShowWindow(self.tip_win, SW_SHOWNOACTIVATE);
+        }
+        update_layered_bgra(self.tip_win, x, y, w, h, &self.tip_pixels);
+        self.tip_text = text.to_string();
+    }
+
+    pub fn hide_tooltip(&mut self) {
+        if self.tip_win.is_null() || self.tip_text.is_empty() {
+            return;
+        }
+        self.tip_text.clear();
+        unsafe {
+            ShowWindow(self.tip_win, SW_HIDE);
+        }
+    }
+
+    pub fn sync_tray(&mut self, show: bool, tip: &str) {
+        if !show {
+            if self.tray_added {
+                self.remove_tray();
+            }
+            return;
+        }
+        let mut nid: NOTIFYICONDATAW = unsafe { mem::zeroed() };
+        nid.cbSize = mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+        nid.hWnd = self.win;
+        nid.uID = 1;
+        let tip_w = wide(tip);
+        let take = tip_w.len().min(127);
+        nid.szTip[..take].copy_from_slice(&tip_w[..take]);
+        if !self.tray_added {
+            nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+            nid.uCallbackMessage = WM_TRAY;
+            nid.hIcon = unsafe { LoadIconW(ptr::null_mut(), IDI_APPLICATION) };
+            if unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } != 0 {
+                self.tray_added = true;
+                self.tray_tip = tip.to_string();
+            }
+        } else if self.tray_tip != tip {
+            nid.uFlags = NIF_TIP;
+            unsafe {
+                Shell_NotifyIconW(NIM_MODIFY, &nid);
+            }
+            self.tray_tip = tip.to_string();
+        }
+    }
+
+    fn remove_tray(&mut self) {
+        if !self.tray_added {
+            return;
+        }
+        let mut nid: NOTIFYICONDATAW = unsafe { mem::zeroed() };
+        nid.cbSize = mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+        nid.hWnd = self.win;
+        nid.uID = 1;
+        unsafe {
+            Shell_NotifyIconW(NIM_DELETE, &nid);
+        }
+        self.tray_added = false;
+        self.tray_tip.clear();
     }
 
     pub fn present_slint(&mut self, sw: &MinimalSoftwareWindow) {
@@ -1019,7 +1239,19 @@ impl Win32Host {
                         out.push(RoutedEvent::Bar(BarEvent::Motion {
                             x: lo_i16(lp),
                             y: hi_i16(lp),
+                            x_root: xr,
+                            y_root: yr,
                         }));
+                    }
+                    WM_TRAY => {
+                        let ev = lp as UINT;
+                        if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP {
+                            out.push(RoutedEvent::Bar(BarEvent::TrayClick {
+                                button: if ev == WM_RBUTTONUP { 3 } else { 1 },
+                                x_root: xr,
+                                y_root: yr,
+                            }));
+                        }
                     }
                     WM_MOUSELEAVE => out.push(RoutedEvent::Bar(BarEvent::Leave)),
                     WM_LBUTTONDOWN => out.push(RoutedEvent::Bar(BarEvent::ButtonPress {
@@ -1220,9 +1452,112 @@ impl Win32Host {
 
 impl Drop for Win32Host {
     fn drop(&mut self) {
+        self.remove_tray();
+        if !self.tip_win.is_null() {
+            unsafe {
+                DestroyWindow(self.tip_win);
+            }
+        }
         unsafe {
             DestroyWindow(self.win);
         }
+    }
+}
+
+const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const AUTOSTART_NAME: &str = "Chocobar";
+
+fn quoted_exe_path() -> Option<Vec<u16>> {
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetModuleFileNameW(ptr::null_mut(), buf.as_mut_ptr(), buf.len() as DWORD) };
+    if n == 0 || n as usize >= buf.len() {
+        return None;
+    }
+    let exe = String::from_utf16_lossy(&buf[..n as usize]);
+    Some(wide(&format!("\"{exe}\"")))
+}
+
+pub fn autostart_enabled() -> Option<bool> {
+    let sub = wide(RUN_SUBKEY);
+    let val_name = wide(AUTOSTART_NAME);
+    let mut buf = [0u16; 264];
+    let mut bytes = (buf.len() * 2) as DWORD;
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val_name.as_ptr(),
+            RRF_RT_REG_SZ,
+            ptr::null_mut(),
+            buf.as_mut_ptr() as *mut c_void,
+            &mut bytes,
+        )
+    };
+    Some(rc == ERROR_SUCCESS && buf[0] != 0)
+}
+
+pub fn autostart_set(on: bool) {
+    let sub = wide(RUN_SUBKEY);
+    let val_name = wide(AUTOSTART_NAME);
+    let mut key: *mut c_void = ptr::null_mut();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_WRITE, &mut key) } != ERROR_SUCCESS {
+        return;
+    }
+    if on {
+        if let Some(q) = quoted_exe_path() {
+            unsafe {
+                RegSetValueExW(
+                    key,
+                    val_name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    q.as_ptr() as *const u8,
+                    (q.len() * 2) as DWORD,
+                );
+            }
+        }
+    } else {
+        unsafe {
+            RegDeleteValueW(key, val_name.as_ptr());
+        }
+    }
+    unsafe {
+        RegCloseKey(key);
+    }
+}
+
+pub fn autostart_heal() {
+    let sub = wide(RUN_SUBKEY);
+    let val_name = wide(AUTOSTART_NAME);
+    let mut buf = [0u16; 264];
+    let mut bytes = (buf.len() * 2) as DWORD;
+    if unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            val_name.as_ptr(),
+            RRF_RT_REG_SZ,
+            ptr::null_mut(),
+            buf.as_mut_ptr() as *mut c_void,
+            &mut bytes,
+        )
+    } != ERROR_SUCCESS
+        || buf[0] == 0
+    {
+        return;
+    }
+    let cur = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
+    if let Some(want_u16) = quoted_exe_path() {
+        let want = String::from_utf16_lossy(&want_u16[..want_u16.len().saturating_sub(1)]);
+        if !cur.eq_ignore_ascii_case(&want) {
+            autostart_set(true);
+        }
+    }
+}
+
+pub fn attach_parent_console() {
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
     }
 }
 

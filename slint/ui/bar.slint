@@ -4,6 +4,7 @@ import "../assets/ComicNeue-Bold.otf";
 export struct ChipData {
     id: int,
     icon-commands: string,
+    icon-glyph: string,
     icon-stroke-mul: float,
     icon-color: color,
     has-icon: bool,
@@ -14,6 +15,7 @@ export struct ChipData {
     text: string,
     text-color: color,
     clickable: bool,
+    tooltip: string,
 }
 
 export struct ThemeData {
@@ -59,7 +61,17 @@ component ChipView inherits Rectangle {
 
     row := HorizontalLayout {
         alignment: center;
-        spacing: chip.has-icon ? 5px : 0px;
+        spacing: (chip.has-icon || chip.icon-glyph != "") ? 5px : 0px;
+
+        if !chip.has-icon && chip.icon-glyph != "" : Text {
+            text: chip.icon-glyph;
+            color: chip.icon-color.with-alpha(theme.icon-opacity);
+            font-family: theme.font-family;
+            font-size: theme.font-size + 1px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            height: 100%;
+        }
 
         if chip.has-icon : Rectangle {
             width: 12px;
@@ -121,10 +133,12 @@ component ChipView inherits Rectangle {
     }
 
     ta := TouchArea {
-        enabled: chip.clickable;
+        enabled: true;
         mouse-cursor: chip.clickable ? pointer : default;
         clicked => {
-            root.clicked(chip.id);
+            if chip.clickable {
+                root.clicked(chip.id);
+            }
         }
         changed has-hover => {
             root.hover-changed(chip.id, self.has-hover);

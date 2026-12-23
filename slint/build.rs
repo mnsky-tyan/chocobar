@@ -213,6 +213,43 @@ int cbBridgePetStop(const char *path) {
         );
     }
 
+    full.push_str(
+        r#"
+// Cross-platform extended config + update-check accessors appended inside core_tu.c
+// so native/ stays untouched on feat/slint-poc.
+int cbCfgShortcutEnabled(void) { return g_cfg.shortcutEnabled; }
+const wchar_t *cbCfgShortcutLabel(void) { return g_cfg.shortcutLabel ? g_cfg.shortcutLabel : L""; }
+const wchar_t *cbCfgShortcutCommand(void) { return g_cfg.shortcutCommand ? g_cfg.shortcutCommand : L""; }
+int cbCfgShowTray(void) { return g_cfg.showTray; }
+int cbCfgCheckUpdates(void) { return g_cfg.checkUpdates; }
+int cbCfgCustomCount(void) { return g_cfg.customCount > MAX_CUSTOM ? MAX_CUSTOM : g_cfg.customCount; }
+int cbCfgCustomEnabled(int i) { return (i >= 0 && i < g_cfg.customCount) ? g_cfg.custom[i].enabled : 0; }
+int cbCfgCustomToggle(int i) { return (i >= 0 && i < g_cfg.customCount) ? g_cfg.custom[i].toggle : 0; }
+int cbCfgCustomIntervalMs(int i) { return (i >= 0 && i < g_cfg.customCount) ? g_cfg.custom[i].intervalMs : 0; }
+double cbCfgCustomWarnAbove(int i) { return (i >= 0 && i < g_cfg.customCount) ? g_cfg.custom[i].warnAbove : -1.0; }
+double cbCfgCustomWarnBelow(int i) { return (i >= 0 && i < g_cfg.customCount) ? g_cfg.custom[i].warnBelow : -1.0; }
+const wchar_t *cbCfgCustomStrW(int i, int field) {
+    if (i < 0 || i >= g_cfg.customCount) return L"";
+    const CustomChip *cc = &g_cfg.custom[i];
+    switch (field) {
+        case 0: return cc->icon ? cc->icon : L"";
+        case 1: return cc->label ? cc->label : L"";
+        case 2: return cc->color ? cc->color : L"";
+        case 3: return cc->title ? cc->title : L"";
+        case 4: return cc->command ? cc->command : L"";
+        case 5: return cc->format ? cc->format : L"";
+        default: return L"";
+    }
+}
+int cbCfgUserIconCount(void) { return g_cfg.iconCount > MAX_USER_ICONS ? MAX_USER_ICONS : g_cfg.iconCount; }
+const wchar_t *cbCfgUserIconNameW(int i) { return (i >= 0 && i < g_cfg.iconCount && g_cfg.icons[i].name) ? g_cfg.icons[i].name : L""; }
+const wchar_t *cbCfgUserIconDW(int i) { return (i >= 0 && i < g_cfg.iconCount && g_cfg.icons[i].d) ? g_cfg.icons[i].d : L""; }
+double cbCfgUserIconW(int i) { return (i >= 0 && i < g_cfg.iconCount) ? g_cfg.icons[i].w : 2.2; }
+void cbBridgeUpdStart(void) { updCheckStart(); }
+int cbBridgeUpdNoteW(wchar_t *out, int cb) { return updNote(out, cb); }
+"#,
+    );
+
     fs::write(out_path, full).expect("write assembled core_tu.c");
 }
 
@@ -226,6 +263,9 @@ fn main() {
     println!("cargo:rerun-if-changed=ui/menu.slint");
     println!("cargo:rerun-if-changed=ui/dash.slint");
     println!("cargo:rerun-if-changed=ui/subs.slint");
+    println!("cargo:rerun-if-changed=ui/tooltip.slint");
+    println!("cargo:rerun-if-changed=src/platform/macos_host.m");
+    println!("cargo:rerun-if-changed=src/platform/macos_metrics.m");
     println!("cargo:rerun-if-changed=assets/ComicNeue-Regular.otf");
     println!("cargo:rerun-if-changed=assets/ComicNeue-Bold.otf");
     println!("cargo:rerun-if-changed=src/c_bridge.c");
@@ -307,6 +347,37 @@ fn main() {
         println!("cargo:rustc-link-lib=Xcursor");
         println!("cargo:rustc-link-lib=dbus-1");
         println!("cargo:rustc-link-lib=curl");
+        println!("cargo:rustc-link-lib=m");
+        println!("cargo:rustc-link-lib=pthread");
+    } else if target_os == "macos" {
+        let mut adapter_cc = cc::Build::new();
+        adapter_cc
+            .file(repo_root.join("macos/src/adapter.m"))
+            .define("CHOCOBAR_PORTABLE", Some("1"))
+            .include(repo_root.join("native/src"))
+            .include(repo_root.join("native/vendor"))
+            .flag("-mmacosx-version-min=13.0")
+            .flag_if_supported("-Wall")
+            .flag_if_supported("-Wno-unused-parameter")
+            .compile("chocobar_adapter");
+
+        let mut mac_cc = cc::Build::new();
+        mac_cc
+            .file(manifest_dir.join("src/platform/macos_metrics.m"))
+            .file(manifest_dir.join("src/platform/macos_host.m"))
+            .flag("-fobjc-arc")
+            .flag("-mmacosx-version-min=13.0")
+            .include(repo_root.join("native/src"))
+            .include(repo_root.join("native/vendor"))
+            .flag_if_supported("-Wall")
+            .flag_if_supported("-Wno-unused-parameter")
+            .compile("chocobar_mac_host");
+
+        for fw in ["Cocoa", "CoreGraphics", "Foundation", "IOKit", "CoreAudio", "AudioToolbox"] {
+            println!("cargo:rustc-link-lib=framework={fw}");
+        }
+        println!("cargo:rustc-link-lib=curl");
+        println!("cargo:rustc-link-lib=iconv");
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
     } else if target_os == "windows" {

@@ -37,6 +37,33 @@ int cbBridgePetStop(const char *path) { return petProcessStop(path); }
 int cbBridgePetUsable(const char *path) { return petPathUsable(path); }
 #endif
 
+#ifdef __APPLE__
+typedef struct {
+    double cpu;
+    double ram;
+    double temp_c;
+    int volume;
+    int batt_pct;
+    int batt_ac;
+    int batt_valid;
+    double gpu;
+    int pet_running;
+    long long clock_now;
+} MacBridgeMetrics;
+
+extern void macMetricsPrime(void);
+extern void macMetricsPoll(MacBridgeMetrics *out);
+extern int macPetRunning(const char *path);
+extern int macPetStop(const char *path);
+extern int macPetUsable(const char *path);
+
+void cbBridgeMetricsPrime(void) { macMetricsPrime(); }
+void cbBridgeMetricsPoll(MacBridgeMetrics *out) { if (out) macMetricsPoll(out); }
+int cbBridgePetRunning(const char *path) { return macPetRunning(path); }
+int cbBridgePetStop(const char *path) { return macPetStop(path); }
+int cbBridgePetUsable(const char *path) { return macPetUsable(path); }
+#endif
+
 // Core accessors declared in native/src/p_agg.c and p_subs.c
 extern void cbCoreInit(void);
 extern void cbTokensInit(void);
@@ -97,6 +124,13 @@ extern const wchar_t *cbCfgPetLabel(void);
 extern const wchar_t *cbCfgPetPath(void);
 extern const wchar_t *cbCfgTermClass(void);
 extern const wchar_t *cbCfgTermTitle(void);
+extern const wchar_t *cbCfgShortcutLabel(void);
+extern const wchar_t *cbCfgShortcutCommand(void);
+extern const wchar_t *cbCfgCustomStrW(int i, int field);
+extern const wchar_t *cbCfgUserIconNameW(int i);
+extern const wchar_t *cbCfgUserIconDW(int i);
+extern double cbCfgUserIconW(int i);
+extern int cbBridgeUpdNoteW(wchar_t *out, int cb);
 
 extern int cbSubsEnabled(void);
 extern void cbSubsStart(void);
@@ -160,7 +194,30 @@ int cbBridgeCfgStr(int key, char *out, int cap) {
         case 19: w = cbCfgHeat(2); break;
         case 20: w = cbCfgHeat(3); break;
         case 21: w = cbCfgHeat(4); break;
+        case 22: w = cbCfgShortcutLabel(); break;
+        case 23: w = cbCfgShortcutCommand(); break;
         default: break;
+    }
+    return wideToUtf8(w, out, cap);
+}
+
+int cbBridgeCfgCustomStr(int i, int field, char *out, int cap) {
+    return wideToUtf8(cbCfgCustomStrW(i, field), out, cap);
+}
+
+int cbBridgeCfgUserIcon(int i, char *name, int nameCap, char *d, int dCap, double *w) {
+    if (w) *w = cbCfgUserIconW(i);
+    int n = wideToUtf8(cbCfgUserIconNameW(i), name, nameCap);
+    wideToUtf8(cbCfgUserIconDW(i), d, dCap);
+    return n;
+}
+
+int cbBridgeUpdNote(char *out, int cap) {
+    wchar_t w[256];
+    w[0] = 0;
+    if (!cbBridgeUpdNoteW(w, 256)) {
+        if (out && cap > 0) out[0] = '\0';
+        return 0;
     }
     return wideToUtf8(w, out, cap);
 }

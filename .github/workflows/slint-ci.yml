@@ -1,0 +1,217 @@
+name: Slint Unified UI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/slint-poc'
+    paths:
+      - 'slint/**'
+      - '.github/workflows/slint-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slint-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install X11, D-Bus, and curl dev libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxrender-dev libxfixes-dev libxcursor-dev \
+            libdbus-1-dev libcurl4-openssl-dev libfontconfig1-dev \
+            xvfb xdotool dbus-x11
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        working-directory: slint
+        run: cargo build -j 8 --release
+
+      - name: Check version and linked graphics libs
+        working-directory: slint
+        run: |
+          ./target/release/chocobar-slint --version
+          ! ldd ./target/release/chocobar-slint | grep -iE "cairo|libGL|vulkan|wayland|libQt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chocobar-slint-linux
+          path: slint/target/release/chocobar-slint
+          retention-days: 14
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary (MSVC)
+        working-directory: slint
+        run: cargo build -j 8 --release
+
+      - name: Check version
+        working-directory: slint
+        shell: pwsh
+        run: |
+          $out = & .\target\release\chocobar-slint.exe --version
+          Write-Host "version: $out"
+          if (-not ($out -match "slint-poc")) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chocobar-slint-windows
+          path: slint/target/release/chocobar-slint.exe
+          retention-days: 14
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary (AppKit NSPanel)
+        working-directory: slint
+        run: cargo build -j 8 --release
+
+      - name: Check version
+        working-directory: slint
+        run: ./target/release/chocobar-slint --version
+
+      - name: Capture Aqua screenshots (bar + Token Usage + Subscriptions)
+        working-directory: slint
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/cb-mac-smoke"
+          mkdir -p "$WORK/home/.wizbar" "$WORK/home/store/pi" "$WORK/home/store/zai" "$WORK/out"
+
+          python3 - "$WORK/home/store" <<'PY'
+          import json, os, time
+          root = os.sys.argv[1]
+          now = int(time.time())
+          for app, mdls in [("pi", ["step-5-preview", "gemini-3.8-flash"]), ("zai", ["GLM-5.3-Flash"])]:
+              with open(os.path.join(root, app, "session.jsonl"), "w") as f:
+                  for d in range(0, 21):
+                      for mi, mdl in enumerate(mdls):
+                          base = 12_000_000 if d > 0 else 80_000_000
+                          rec = {
+                              "type": "message",
+                              "message": {"role": "assistant", "model": mdl, "usage": {
+                                  "input": base, "output": base // 5, "cacheRead": base * 2, "cacheWrite": base // 10,
+                              }},
+                              "timestamp": (now - d * 86400 - mi * 60) * 1000,
+                          }
+                          f.write(json.dumps(rec) + "\n")
+          PY
+
+          PORT_FILE="$WORK/port.txt"
+          python3 - "$PORT_FILE" <<'PY' &
+          import http.server, json, sys, time
+          now = int(time.time())
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  body = {"data": {
+                      "five_hour": {"used": 320, "total": 1000, "reset": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 2*3600))},
+                      "week": {"used": 1800, "total": 10000, "reset": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 5*86400))},
+                  }}
+                  data = json.dumps(body).encode()
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(data)))
+                  self.end_headers()
+                  self.wfile.write(data)
+              def log_message(self, *args): pass
+          srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+          with open(sys.argv[1], "w") as f:
+              f.write(str(srv.server_port))
+          srv.serve_forever()
+          PY
+          MOCK_PID=$!
+          trap 'kill "$MOCK_PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 30); do [ -s "$PORT_FILE" ] && break; sleep 0.1; done
+          PORT=$(cat "$PORT_FILE")
+
+          cat > "$WORK/home/.wizbar/config.json" <<EOF
+          {
+            "bar": { "height": 30, "gap": 12, "follow": false, "x": 40, "y": 40, "width": 1080, "fontSize": 10, "fontFamily": "Segoe Print", "backgroundTint": "#E8D8C3", "backgroundAlpha": 120, "radius": 8 },
+            "theme": {
+              "fg": "#080808", "fgDim": "#5a5245", "pink": "#F0DEE4", "pinkDeep": "#D493AA", "pinkBg": "#FEF7F9",
+              "yellow": "#D8C77A", "warn": "#A00000", "good": "#006400", "divider": "#D9CCB2",
+              "iconColor": "#D493AA", "iconOpacity": 90,
+              "heatmap": ["#F1ECD8", "#F6D8E0", "#EFB7C7", "#E28FB0", "#C95E8F"]
+            },
+            "dashboard": { "width": 900, "height": 560 },
+            "tokens": {
+              "enabled": true, "rescanMinutes": 1,
+              "sources": [
+                { "app": "pi", "path": "~/store/pi", "enabled": true, "recursive": true },
+                { "app": "zai", "path": "~/store/zai", "enabled": true, "recursive": true }
+              ]
+            },
+            "subs": {
+              "enabled": true, "intervalMinutes": 5, "width": 880, "height": 560,
+              "providers": [
+                {
+                  "type": "generic", "enabled": true, "label": "MacMock", "plan": "pro", "insecure": true,
+                  "url": "http://127.0.0.1:$PORT/mock", "method": "GET",
+                  "windows": [
+                    { "label": "5h", "used": "\$.data.five_hour.used", "total": "\$.data.five_hour.total", "reset": "\$.data.five_hour.reset" },
+                    { "label": "week", "used": "\$.data.week.used", "total": "\$.data.week.total", "reset": "\$.data.week.reset" }
+                  ]
+                }
+              ]
+            },
+            "modules": {
+              "shortcut": { "enabled": true, "label": "hi", "command": "echo hi" },
+              "gpu": { "enabled": true }, "cpu": { "enabled": true }, "cputemp": { "enabled": true },
+              "ram": { "enabled": true }, "volume": { "enabled": true }, "battery": { "enabled": true },
+              "clock": { "enabled": true }, "pet": { "enabled": false }
+            }
+          }
+          EOF
+
+          HOME="$WORK/home" WIZBAR_CONFIG="$WORK/home/.wizbar/config.json" \
+            ./target/release/chocobar-slint --open-dash >"$WORK/dash.log" 2>&1 &
+          PID=$!
+          sleep 4
+          kill -0 "$PID"
+          screencapture -x "$WORK/out/macos_dash.png" || true
+          kill -TERM "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+
+          HOME="$WORK/home" WIZBAR_CONFIG="$WORK/home/.wizbar/config.json" \
+            ./target/release/chocobar-slint --open-subs >"$WORK/subs.log" 2>&1 &
+          PID=$!
+          sleep 4
+          kill -0 "$PID"
+          screencapture -x "$WORK/out/macos_subs.png" || true
+          kill -TERM "$PID" 2>/dev/null || true
+          wait "$PID" 2>/dev/null || true
+
+          ls -lh "$WORK/out/"
+          cp "$WORK/out/"*.png "$GITHUB_WORKSPACE/slint/" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chocobar-slint-macos
+          path: |
+            slint/target/release/chocobar-slint
+            slint/macos_dash.png
+            slint/macos_subs.png
+          if-no-files-found: warn
+          retention-days: 14

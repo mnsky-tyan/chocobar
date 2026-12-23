@@ -5,7 +5,6 @@ use std::os::raw::{c_double, c_float};
 pub const SVG_BOW: c_int = 0;
 pub const SVG_DIAMOND: c_int = 1;
 pub const SVG_GAUGE: c_int = 2;
-#[allow(dead_code)]
 pub const SVG_BOLT: c_int = 3;
 pub const SVG_CLOCK: c_int = 4;
 pub const SVG_GPU: c_int = 5;
@@ -153,6 +152,30 @@ pub mod cfg_str {
     pub const TERM_TITLE: i32 = 15;
     pub const PINK_BG: i32 = 16;
     pub const HEAT_0: i32 = 17;
+    pub const SHORTCUT_LABEL: i32 = 22;
+    pub const SHORTCUT_CMD: i32 = 23;
+}
+
+#[derive(Clone, Debug)]
+pub struct CustomChipCfg {
+    pub enabled: bool,
+    pub toggle: bool,
+    pub interval_ms: i32,
+    pub warn_above: f64,
+    pub warn_below: f64,
+    pub icon: String,
+    pub label: String,
+    pub color: String,
+    pub title: String,
+    pub command: String,
+    pub format: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct UserIconCfg {
+    pub name: String,
+    pub d: String,
+    pub w: f32,
 }
 
 unsafe extern "C" {
@@ -204,6 +227,17 @@ unsafe extern "C" {
     fn cbBridgeVersion() -> *const c_char;
     fn cbBridgeLoadConfigUtf8(path: *const c_char) -> c_int;
     fn cbBridgeCfgStr(key: c_int, out: *mut c_char, cap: c_int) -> c_int;
+    fn cbBridgeCfgCustomStr(i: c_int, field: c_int, out: *mut c_char, cap: c_int) -> c_int;
+    fn cbBridgeCfgUserIcon(
+        i: c_int,
+        name: *mut c_char,
+        name_cap: c_int,
+        d: *mut c_char,
+        d_cap: c_int,
+        w: *mut c_double,
+    ) -> c_int;
+    fn cbBridgeUpdStart();
+    fn cbBridgeUpdNote(out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeSubsChip(txt: *mut c_char, txt_cap: c_int, tip: *mut c_char, tip_cap: c_int) -> c_int;
     fn cbBridgeSubsProvLabel(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeSubsProvPlan(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
@@ -241,6 +275,16 @@ unsafe extern "C" {
     fn cbCfgHasY() -> c_int;
     fn cbCfgY() -> c_int;
     fn cbCfgWidth() -> c_int;
+    fn cbCfgShortcutEnabled() -> c_int;
+    fn cbCfgShowTray() -> c_int;
+    fn cbCfgCheckUpdates() -> c_int;
+    fn cbCfgCustomCount() -> c_int;
+    fn cbCfgCustomEnabled(i: c_int) -> c_int;
+    fn cbCfgCustomToggle(i: c_int) -> c_int;
+    fn cbCfgCustomIntervalMs(i: c_int) -> c_int;
+    fn cbCfgCustomWarnAbove(i: c_int) -> c_double;
+    fn cbCfgCustomWarnBelow(i: c_int) -> c_double;
+    fn cbCfgUserIconCount() -> c_int;
 
     fn cbSubsEnabled() -> c_int;
     fn cbSubsStart();
@@ -530,6 +574,91 @@ pub fn cfg_y() -> i32 {
 }
 pub fn cfg_width() -> i32 {
     unsafe { cbCfgWidth() }
+}
+pub fn cfg_shortcut_enabled() -> bool {
+    unsafe { cbCfgShortcutEnabled() != 0 }
+}
+pub fn cfg_show_tray() -> bool {
+    unsafe { cbCfgShowTray() != 0 }
+}
+pub fn cfg_check_updates() -> bool {
+    unsafe { cbCfgCheckUpdates() != 0 }
+}
+pub fn upd_start() {
+    unsafe { cbBridgeUpdStart() }
+}
+pub fn upd_note() -> Option<String> {
+    let mut buf = [0u8; 512];
+    let n = unsafe { cbBridgeUpdNote(buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
+    if n <= 0 {
+        None
+    } else {
+        Some(String::from_utf8_lossy(&buf[..n as usize]).into_owned())
+    }
+}
+pub fn custom_chips() -> Vec<CustomChipCfg> {
+    let cnt = unsafe { cbCfgCustomCount() }.max(0);
+    let mut out = Vec::with_capacity(cnt as usize);
+    let mut buf = [0u8; 1024];
+    for i in 0..cnt {
+        let mut s = |field: c_int| -> String {
+            let n = unsafe {
+                cbBridgeCfgCustomStr(i, field, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int)
+            };
+            if n <= 0 {
+                String::new()
+            } else {
+                String::from_utf8_lossy(&buf[..n as usize]).into_owned()
+            }
+        };
+        out.push(CustomChipCfg {
+            enabled: unsafe { cbCfgCustomEnabled(i) != 0 },
+            toggle: unsafe { cbCfgCustomToggle(i) != 0 },
+            interval_ms: unsafe { cbCfgCustomIntervalMs(i) },
+            warn_above: unsafe { cbCfgCustomWarnAbove(i) },
+            warn_below: unsafe { cbCfgCustomWarnBelow(i) },
+            icon: s(0),
+            label: s(1),
+            color: s(2),
+            title: s(3),
+            command: s(4),
+            format: s(5),
+        });
+    }
+    out
+}
+pub fn user_icons() -> Vec<UserIconCfg> {
+    let cnt = unsafe { cbCfgUserIconCount() }.max(0);
+    let mut out = Vec::with_capacity(cnt as usize);
+    let mut name_buf = [0u8; 128];
+    let mut d_buf = [0u8; 2048];
+    for i in 0..cnt {
+        let mut w: c_double = 2.2;
+        let n = unsafe {
+            cbBridgeCfgUserIcon(
+                i,
+                name_buf.as_mut_ptr() as *mut c_char,
+                name_buf.len() as c_int,
+                d_buf.as_mut_ptr() as *mut c_char,
+                d_buf.len() as c_int,
+                &mut w,
+            )
+        };
+        if n <= 0 {
+            continue;
+        }
+        let name = String::from_utf8_lossy(&name_buf[..n as usize]).into_owned();
+        let d_end = d_buf.iter().position(|&b| b == 0).unwrap_or(d_buf.len());
+        let d = String::from_utf8_lossy(&d_buf[..d_end]).into_owned();
+        if !d.is_empty() {
+            out.push(UserIconCfg {
+                name,
+                d,
+                w: (w as f32 / 2.2).max(0.5),
+            });
+        }
+    }
+    out
 }
 
 pub fn subs_enabled() -> bool {

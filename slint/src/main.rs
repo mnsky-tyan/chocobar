@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::env;
@@ -13,15 +18,17 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 mod boards;
 mod core_ffi;
+mod custom;
 mod format;
 mod platform;
 
 slint::include_modules!();
 
 use core_ffi::{
-    SVG_BAT, SVG_BOW, SVG_CLOCK, SVG_CPU, SVG_DIAMOND, SVG_GAUGE, SVG_GPU, SVG_MUTE, SVG_RAM,
-    SVG_TEMP, SVG_VOL, cfg_str,
+    SVG_BAT, SVG_BOLT, SVG_BOW, SVG_CLOCK, SVG_CPU, SVG_DIAMOND, SVG_GAUGE, SVG_GPU, SVG_MUTE,
+    SVG_RAM, SVG_TEMP, SVG_VOL, UserIconCfg, cfg_str,
 };
+const CUSTOM_ID_BASE: i32 = 100;
 use format::{
     MENU_AUTO_START, MENU_DISMISSED_BY_PRESS, MENU_EDIT, MENU_ITEMS, MENU_NONE, MENU_OPEN_DIR,
     MENU_QUIT, MENU_RELOAD, MENU_SUBS_DASH, MENU_TOKEN_DASH, MENU_UPDATES, blend_rgb, fmt_clock,
@@ -32,7 +39,7 @@ use platform::{BarEvent, BoardEvent, BoardHandle, Host, RoutedEvent};
 static QUIT: AtomicBool = AtomicBool::new(false);
 const BOARD_RADIUS_CSS: f64 = 10.0;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 extern "C" fn on_signal(_sig: libc::c_int) {
     QUIT.store(true, Ordering::Relaxed);
 }
@@ -415,6 +422,55 @@ fn apply_bar_geometry(host: &mut Host, bar: &BarWindow, _geom: &GeomTracker, _no
     }
 }
 
+#[cfg(target_os = "macos")]
+fn apply_bar_geometry(host: &mut Host, bar: &BarWindow, _geom: &GeomTracker, _now: Instant) {
+    let scale = host.scale;
+    let min_w_css = bar.get_content_min_width().max(80.0) as f64;
+    let mut w = (min_w_css * scale + 0.5) as i32;
+    let h = (bar_height_logical(scale) * scale + 0.5) as i32;
+    let gap = (core_ffi::cfg_gap() as f64 * scale + 0.5) as i32;
+
+    if core_ffi::cfg_follow() {
+        let cls = core_ffi::cfg_string(cfg_str::TERM_CLASS);
+        let title = core_ffi::cfg_string(cfg_str::TERM_TITLE);
+        if let Some((tx, ty, tw)) = host.find_target_terminal(&cls, &title) {
+            if tw > w {
+                w = tw;
+            }
+            let want_y = (ty - h - gap).max(host.visible_top_px());
+            host.resize(w, h, core_ffi::cfg_bar_radius() as f64);
+            host.move_to(tx, want_y);
+            if host.hidden {
+                host.map_and_after_map();
+            }
+            return;
+        }
+        host.unmap();
+        return;
+    }
+
+    if core_ffi::cfg_width() > 0 {
+        w = ((core_ffi::cfg_width() as f64) * scale + 0.5) as i32;
+    } else if core_ffi::cfg_align() == 2 {
+        w = host.screen_width();
+    }
+    host.resize(w, h, core_ffi::cfg_bar_radius() as f64);
+    let want_x = if core_ffi::cfg_has_x() {
+        (core_ffi::cfg_x() as f64 * scale + 0.5) as i32
+    } else {
+        (host.screen_width() - host.w) / 2
+    };
+    let want_y = if core_ffi::cfg_has_y() {
+        (core_ffi::cfg_y() as f64 * scale + 0.5) as i32
+    } else {
+        host.visible_top_px() + gap
+    };
+    host.move_to(want_x, want_y);
+    if host.hidden {
+        host.map_and_after_map();
+    }
+}
+
 fn build_theme() -> ThemeData {
     let tint = parse_hex_color(&core_ffi::cfg_string(cfg_str::TINT), (0xFB, 0xF2, 0xE2));
     let raw_alpha = core_ffi::cfg_bg_alpha();
@@ -469,7 +525,42 @@ fn build_theme() -> ThemeData {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_chip(
+    id: i32,
+    icon_cmds: &str,
+    icon_glyph: &str,
+    wmul: f32,
+    icon_color: slint::Color,
+    text: String,
+    text_color: slint::Color,
+    clickable: bool,
+    batt: Option<(i32, bool, bool)>,
+    tooltip: &str,
+) -> ChipData {
+    let (is_battery, batt_pct, batt_ac, batt_warn) = match batt {
+        Some((p, ac, w)) => (true, p, ac, w),
+        None => (false, 0, false, false),
+    };
+    ChipData {
+        id,
+        icon_commands: SharedString::from(icon_cmds),
+        icon_glyph: SharedString::from(icon_glyph),
+        icon_stroke_mul: wmul,
+        icon_color,
+        has_icon: !icon_cmds.is_empty(),
+        is_battery,
+        batt_pct,
+        batt_ac,
+        batt_warn,
+        text: SharedString::from(text),
+        text_color,
+        clickable,
+        tooltip: SharedString::from(tooltip),
+    }
+}
+
+fn make_builtin_chip(
     id: i32,
     svg_id: i32,
     icons: &HashMap<i32, (String, f32)>,
@@ -478,34 +569,64 @@ fn make_chip(
     text_color: slint::Color,
     clickable: bool,
     batt: Option<(i32, bool, bool)>,
+    tooltip: &str,
 ) -> ChipData {
     let (cmds, wmul) = icons
         .get(&svg_id)
         .map(|(s, w)| (s.as_str(), *w))
         .unwrap_or(("", 1.0));
-    let (is_battery, batt_pct, batt_ac, batt_warn) = match batt {
-        Some((p, ac, w)) => (true, p, ac, w),
-        None => (false, 0, false, false),
-    };
-    ChipData {
-        id,
-        icon_commands: SharedString::from(cmds),
-        icon_stroke_mul: wmul,
-        icon_color,
-        has_icon: !cmds.is_empty(),
-        is_battery,
-        batt_pct,
-        batt_ac,
-        batt_warn,
-        text: SharedString::from(text),
-        text_color,
-        clickable,
-    }
+    make_chip(id, cmds, "", wmul, icon_color, text, text_color, clickable, batt, tooltip)
 }
 
+fn resolve_custom_icon(
+    spec: &str,
+    icons: &HashMap<i32, (String, f32)>,
+    user_icons: &[UserIconCfg],
+) -> (String, f32, String) {
+    let named: &[(&str, i32)] = &[
+        ("bolt", SVG_BOLT),
+        ("bow", SVG_BOW),
+        ("diamond", SVG_DIAMOND),
+        ("gauge", SVG_GAUGE),
+        ("clock", SVG_CLOCK),
+        ("gpu", SVG_GPU),
+        ("cpu", SVG_CPU),
+        ("temp", SVG_TEMP),
+        ("ram", SVG_RAM),
+        ("vol", SVG_VOL),
+        ("mute", SVG_MUTE),
+        ("bat", SVG_BAT),
+    ];
+    for &(name, id) in named {
+        if spec.eq_ignore_ascii_case(name) {
+            if let Some((cmds, w)) = icons.get(&id) {
+                return (cmds.clone(), *w, String::new());
+            }
+        }
+    }
+    for ui in user_icons {
+        if ui.name.eq_ignore_ascii_case(spec) {
+            return (ui.d.clone(), ui.w, String::new());
+        }
+    }
+    if let Some(hex) = spec.strip_prefix("U+").or_else(|| spec.strip_prefix("u+"))
+        && let Ok(cp) = u32::from_str_radix(hex.trim(), 16)
+        && let Some(ch) = char::from_u32(cp)
+    {
+        return (String::new(), 1.0, ch.to_string());
+    }
+    if let Some(ch) = spec.chars().next() {
+        return (String::new(), 1.0, ch.to_string());
+    }
+    (String::new(), 1.0, String::new())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn populate_chips(
     bar: &BarWindow,
     icons: &HashMap<i32, (String, f32)>,
+    user_icons: &[UserIconCfg],
+    custom_state: &custom::CustomState,
     theme: &ThemeData,
     m: &core_ffi::OsMetrics,
     tok_ready: bool,
@@ -513,6 +634,27 @@ fn populate_chips(
 ) {
     let mut left = Vec::new();
     let mut right = Vec::new();
+
+    if core_ffi::cfg_shortcut_enabled() {
+        let label = core_ffi::cfg_string(cfg_str::SHORTCUT_LABEL);
+        let cmd = core_ffi::cfg_string(cfg_str::SHORTCUT_CMD);
+        let tip = if cmd.trim().is_empty() {
+            "Shortcut (set modules.shortcut.command in the config)".to_string()
+        } else {
+            format!("Run: {cmd}")
+        };
+        left.push(make_builtin_chip(
+            SVG_BOLT,
+            SVG_BOLT,
+            icons,
+            theme.icon_color,
+            label,
+            theme.fg,
+            !cmd.trim().is_empty(),
+            None,
+            &tip,
+        ));
+    }
 
     if core_ffi::cfg_pet_enabled() {
         let label = core_ffi::cfg_string(cfg_str::PET_LABEL);
@@ -523,7 +665,7 @@ fn populate_chips(
         } else {
             format!("{label} {state}")
         };
-        left.push(make_chip(
+        left.push(make_builtin_chip(
             SVG_BOW,
             SVG_BOW,
             icons,
@@ -532,12 +674,13 @@ fn populate_chips(
             if running { theme.good } else { theme.fg_dim },
             true,
             None,
+            "",
         ));
     }
 
     if core_ffi::cfg_tokens_enabled() {
         let txt = fmt_tokens(if tok_ready { tok_today } else { -1 });
-        left.push(make_chip(
+        left.push(make_builtin_chip(
             SVG_DIAMOND,
             SVG_DIAMOND,
             icons,
@@ -546,18 +689,23 @@ fn populate_chips(
             theme.fg_dim,
             true,
             None,
+            "Token usage today",
         ));
     }
 
     if core_ffi::subs_enabled() {
         let stale = core_ffi::subs_chip_stale();
         let rem = core_ffi::subs_chip_rem();
+        let mut tip_text = "Subscription plan remaining".to_string();
         let (txt, col) = if rem == -1 {
             ("\u{2014}".to_string(), theme.fg_dim)
         } else if stale {
             ("stale".to_string(), theme.fg_dim)
         } else {
-            let (r2, t, _tip) = core_ffi::subs_chip_rotated();
+            let (r2, t, tip) = core_ffi::subs_chip_rotated();
+            if !tip.is_empty() {
+                tip_text = tip;
+            }
             let c = if r2 > 70 {
                 theme.good
             } else if r2 > 30 {
@@ -567,7 +715,7 @@ fn populate_chips(
             };
             (t, c)
         };
-        left.push(make_chip(
+        left.push(make_builtin_chip(
             SVG_GAUGE,
             SVG_GAUGE,
             icons,
@@ -576,11 +724,46 @@ fn populate_chips(
             col,
             true,
             None,
+            &tip_text,
+        ));
+    }
+
+    for (ci, cc) in custom_state.configs().iter().enumerate() {
+        if !cc.enabled {
+            continue;
+        }
+        let (txt, warn) = custom_state.display_and_warn(ci, cc);
+        let (cmds, wmul, glyph) = resolve_custom_icon(&cc.icon, icons, user_icons);
+        let tcol = if warn {
+            theme.warn
+        } else if !cc.color.trim().is_empty() {
+            rgb_color(parse_hex_color(&cc.color, (0x08, 0x08, 0x08)), 255)
+        } else {
+            theme.fg
+        };
+        let tip = if !cc.title.trim().is_empty() {
+            cc.title.as_str()
+        } else if !cc.label.trim().is_empty() {
+            cc.label.as_str()
+        } else {
+            "Custom chip"
+        };
+        left.push(make_chip(
+            CUSTOM_ID_BASE + ci as i32,
+            &cmds,
+            &glyph,
+            wmul,
+            theme.icon_color,
+            txt,
+            tcol,
+            !cc.command.trim().is_empty(),
+            None,
+            tip,
         ));
     }
 
     if core_ffi::cfg_mod_gpu() && m.gpu >= 0.0 {
-        right.push(make_chip(
+        right.push(make_builtin_chip(
             SVG_GPU,
             SVG_GPU,
             icons,
@@ -589,6 +772,7 @@ fn populate_chips(
             theme.fg,
             false,
             None,
+            "GPU usage",
         ));
     }
 
@@ -603,7 +787,17 @@ fn populate_chips(
         } else {
             ("\u{2014}".to_string(), theme.fg_dim)
         };
-        right.push(make_chip(SVG_CPU, SVG_CPU, icons, theme.icon_color, txt, col, false, None));
+        right.push(make_builtin_chip(
+            SVG_CPU,
+            SVG_CPU,
+            icons,
+            theme.icon_color,
+            txt,
+            col,
+            false,
+            None,
+            "CPU usage",
+        ));
     }
 
     if core_ffi::cfg_mod_temp() {
@@ -619,7 +813,17 @@ fn populate_chips(
         } else {
             ("\u{2014}".to_string(), theme.fg_dim)
         };
-        right.push(make_chip(SVG_TEMP, SVG_TEMP, icons, theme.icon_color, txt, col, false, None));
+        right.push(make_builtin_chip(
+            SVG_TEMP,
+            SVG_TEMP,
+            icons,
+            theme.icon_color,
+            txt,
+            col,
+            false,
+            None,
+            "CPU temperature",
+        ));
     }
 
     if core_ffi::cfg_mod_ram() {
@@ -633,7 +837,17 @@ fn populate_chips(
         } else {
             ("\u{2014}".to_string(), theme.fg_dim)
         };
-        right.push(make_chip(SVG_RAM, SVG_RAM, icons, theme.icon_color, txt, col, false, None));
+        right.push(make_builtin_chip(
+            SVG_RAM,
+            SVG_RAM,
+            icons,
+            theme.icon_color,
+            txt,
+            col,
+            false,
+            None,
+            "Memory usage",
+        ));
     }
 
     if core_ffi::cfg_mod_vol() {
@@ -647,7 +861,17 @@ fn populate_chips(
         } else {
             (SVG_VOL, "\u{2014}".to_string(), theme.fg_dim)
         };
-        right.push(make_chip(svg, svg, icons, theme.icon_color, txt, col, false, None));
+        right.push(make_builtin_chip(
+            svg,
+            svg,
+            icons,
+            theme.icon_color,
+            txt,
+            col,
+            false,
+            None,
+            "Volume",
+        ));
     }
 
     if core_ffi::cfg_mod_batt() {
@@ -665,13 +889,23 @@ fn populate_chips(
         } else {
             ("AC".to_string(), theme.fg_dim, None)
         };
-        right.push(make_chip(SVG_BAT, SVG_BAT, icons, theme.icon_color, txt, col, false, batt));
+        right.push(make_builtin_chip(
+            SVG_BAT,
+            SVG_BAT,
+            icons,
+            theme.icon_color,
+            txt,
+            col,
+            false,
+            batt,
+            "Battery",
+        ));
     }
 
     if core_ffi::cfg_mod_clock() {
         let fmt = core_ffi::cfg_string(cfg_str::CLOCK_FORMAT);
         let txt = fmt_clock(&fmt, m.clock_now);
-        right.push(make_chip(
+        right.push(make_builtin_chip(
             SVG_CLOCK,
             SVG_CLOCK,
             icons,
@@ -680,6 +914,7 @@ fn populate_chips(
             theme.fg,
             false,
             None,
+            "Local time",
         ));
     }
 
@@ -701,7 +936,12 @@ fn autostart_enabled() -> Option<bool> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn autostart_enabled() -> Option<bool> {
+    platform::windows_win32::autostart_enabled()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn autostart_enabled() -> Option<bool> {
     None
 }
@@ -719,7 +959,13 @@ fn autostart_toggle() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn autostart_toggle() {
+    let on = !autostart_enabled().unwrap_or(false);
+    platform::windows_win32::autostart_set(on);
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn autostart_toggle() {}
 
 fn spawn_detached(prog: &str, arg: Option<&str>) {
@@ -964,10 +1210,14 @@ fn main() {
     while i < args.len() {
         match args[i].as_str() {
             "--version" => {
+                #[cfg(target_os = "windows")]
+                platform::windows_win32::attach_parent_console();
                 println!("{}-slint-poc", core_ffi::version());
                 return;
             }
             "--help" | "-h" => {
+                #[cfg(target_os = "windows")]
+                platform::windows_win32::attach_parent_console();
                 println!("chocobar-slint [--config PATH] [--open-dash|--open-subs]");
                 println!("  Rust + Slint unified UI over the shared Chocobar C core");
                 println!("  --version    print version and exit");
@@ -989,7 +1239,7 @@ fn main() {
         i += 1;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
@@ -999,6 +1249,11 @@ fn main() {
     let mut geom = GeomTracker::new();
     let mut cfg_id = reload_config(&cfg_path, &mut geom);
     core_ffi::subs_start();
+    if core_ffi::cfg_check_updates() {
+        core_ffi::upd_start();
+    }
+    #[cfg(target_os = "windows")]
+    platform::windows_win32::autostart_heal();
 
     #[cfg(target_os = "linux")]
     if env::var_os("CHOCOBAR_NO_SELFHEAL").is_none() {
@@ -1011,16 +1266,24 @@ fn main() {
     }
 
     let icons: HashMap<i32, (String, f32)> = [
-        SVG_BOW, SVG_DIAMOND, SVG_GAUGE, SVG_CLOCK, SVG_GPU, SVG_CPU, SVG_TEMP, SVG_RAM, SVG_VOL,
-        SVG_MUTE, SVG_BAT,
+        SVG_BOW, SVG_DIAMOND, SVG_GAUGE, SVG_BOLT, SVG_CLOCK, SVG_GPU, SVG_CPU, SVG_TEMP, SVG_RAM,
+        SVG_VOL, SVG_MUTE, SVG_BAT,
     ]
     .into_iter()
     .map(|id| (id, core_ffi::svg_icon_commands(id)))
     .collect();
+    let mut user_icons = core_ffi::user_icons();
+    let custom_state = custom::CustomState::new();
 
     let bar_sw = platform::prepare_next_window();
     let bar = BarWindow::new().expect("create Slint BarWindow");
     bar.show().expect("show Slint BarWindow");
+
+    let tip_sw = platform::prepare_next_window();
+    let tip_win = TooltipWindow::new().expect("create Slint TooltipWindow");
+    let _ = tip_win.show();
+    let mut shown_tip_id: i32 = -1;
+    let mut shown_tip_text = String::new();
 
     let hovered_id = Rc::new(Cell::new(-1i32));
     {
@@ -1084,7 +1347,16 @@ fn main() {
     );
     let mut theme = build_theme();
     bar.set_theme(theme.clone());
-    populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
+    populate_chips(
+        &bar,
+        &icons,
+        &user_icons,
+        &custom_state,
+        &theme,
+        &metrics,
+        tok_ready,
+        tok_today,
+    );
 
     let mut host = match Host::open(400, 30) {
         Ok(h) => h,
@@ -1093,6 +1365,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    host.sync_tray(core_ffi::cfg_show_tray(), "Chocobar");
 
     #[cfg(target_os = "linux")]
     if GeomTracker::is_following() {
@@ -1224,11 +1497,53 @@ fn main() {
                             need_bar_paint = true;
                         }
                     }
-                    BarEvent::Motion { x, y } => {
+                    BarEvent::Motion {
+                        x,
+                        y,
+                        x_root,
+                        y_root,
+                    } => {
                         let prev_h = hovered_id.get();
                         platform::dispatch_pointer_move(&bar_sw, host.scale, x, y);
                         let cur_h = hovered_id.get();
-                        host.set_cursor_hand(cur_h >= 0);
+                        let mut found_click = false;
+                        let mut found_tip = String::new();
+                        if cur_h >= 0 {
+                            let left = bar.get_left_chips();
+                            for k in 0..left.row_count() {
+                                if let Some(c) = left.row_data(k)
+                                    && c.id == cur_h
+                                {
+                                    found_click = c.clickable;
+                                    found_tip = c.tooltip.to_string();
+                                    break;
+                                }
+                            }
+                            if found_tip.is_empty() && !found_click {
+                                let right = bar.get_right_chips();
+                                for k in 0..right.row_count() {
+                                    if let Some(c) = right.row_data(k)
+                                        && c.id == cur_h
+                                    {
+                                        found_click = c.clickable;
+                                        found_tip = c.tooltip.to_string();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        host.set_cursor_hand(found_click);
+                        if !found_tip.is_empty() {
+                            if cur_h != shown_tip_id || found_tip != shown_tip_text {
+                                host.show_tooltip(&found_tip, x_root, y_root, &tip_win, &tip_sw);
+                                shown_tip_id = cur_h;
+                                shown_tip_text = found_tip;
+                            }
+                        } else if shown_tip_id != -1 {
+                            host.hide_tooltip();
+                            shown_tip_id = -1;
+                            shown_tip_text.clear();
+                        }
                         if cur_h != prev_h {
                             need_bar_paint = true;
                         }
@@ -1239,16 +1554,29 @@ fn main() {
                         hovered_id.set(-1);
                         bar.set_hovered_chip_id(-1);
                         host.set_cursor_hand(false);
+                        if shown_tip_id != -1 {
+                            host.hide_tooltip();
+                            shown_tip_id = -1;
+                            shown_tip_text.clear();
+                        }
                         if prev_h != -1 {
                             need_bar_paint = true;
                         }
                     }
                     BarEvent::ButtonPress { button, x, y } => {
                         swallow_release = false;
+                        if button == 3 && shown_tip_id != -1 {
+                            host.hide_tooltip();
+                            shown_tip_id = -1;
+                            shown_tip_text.clear();
+                        }
                         if button == 1 {
                             platform::dispatch_pointer_left(&bar_sw, host.scale, x, y);
                             let hit = pending_click.replace(-1);
-                            if hit == SVG_BOW {
+                            if hit == SVG_BOLT {
+                                let cmd = core_ffi::cfg_string(cfg_str::SHORTCUT_CMD);
+                                custom::exec_shell_detached(&cmd);
+                            } else if hit == SVG_BOW {
                                 let path = core_ffi::cfg_string(cfg_str::PET_PATH);
                                 if core_ffi::pet_usable(&path) {
                                     if core_ffi::pet_running(&path) {
@@ -1261,6 +1589,64 @@ fn main() {
                                 pending_board_toggle = 1;
                             } else if hit == SVG_GAUGE {
                                 pending_board_toggle = 2;
+                            } else if hit >= CUSTOM_ID_BASE {
+                                custom_state.click((hit - CUSTOM_ID_BASE) as usize);
+                                populate_chips(
+                                    &bar,
+                                    &icons,
+                                    &user_icons,
+                                    &custom_state,
+                                    &theme,
+                                    &metrics,
+                                    tok_ready,
+                                    tok_today,
+                                );
+                            }
+                            need_bar_paint = true;
+                        }
+                    }
+                    BarEvent::TrayClick {
+                        button,
+                        x_root,
+                        y_root,
+                    } => {
+                        if button == 1 {
+                            pending_board_toggle = 1;
+                        } else if button == 3 {
+                            host.hide_tooltip();
+                            shown_tip_id = -1;
+                            shown_tip_text.clear();
+                            let choice = open_menu(&host, x_root, y_root, &theme);
+                            match choice {
+                                MENU_TOKEN_DASH => pending_board_toggle = 1,
+                                MENU_SUBS_DASH => pending_board_toggle = 2,
+                                MENU_AUTO_START => autostart_toggle(),
+                                MENU_EDIT => open_path(&cfg_path),
+                                MENU_OPEN_DIR => open_path(&config_dir_of(&cfg_path)),
+                                MENU_UPDATES => {
+                                    open_path("https://github.com/mnsky-tyan/chocobar/releases/latest");
+                                }
+                                MENU_RELOAD => {
+                                    cfg_id = reload_config(&cfg_path, &mut geom);
+                                    user_icons = core_ffi::user_icons();
+                                    custom_state.reload();
+                                    theme = build_theme();
+                                    bar.set_theme(theme.clone());
+                                    populate_chips(
+                                        &bar,
+                                        &icons,
+                                        &user_icons,
+                                        &custom_state,
+                                        &theme,
+                                        &metrics,
+                                        tok_ready,
+                                        tok_today,
+                                    );
+                                    apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
+                                    need_board_paint = true;
+                                }
+                                MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
+                                _ => {}
                             }
                             need_bar_paint = true;
                         }
@@ -1275,6 +1661,9 @@ fn main() {
                                 swallow_release = false;
                                 continue;
                             }
+                            host.hide_tooltip();
+                            shown_tip_id = -1;
+                            shown_tip_text.clear();
                             let choice = open_menu(&host, x_root, y_root, &theme);
                             match choice {
                                 MENU_DISMISSED_BY_PRESS => swallow_release = true,
@@ -1301,9 +1690,20 @@ fn main() {
                                 }
                                 MENU_RELOAD => {
                                     cfg_id = reload_config(&cfg_path, &mut geom);
+                                    user_icons = core_ffi::user_icons();
+                                    custom_state.reload();
                                     theme = build_theme();
                                     bar.set_theme(theme.clone());
-                                    populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
+                                    populate_chips(
+                                        &bar,
+                                        &icons,
+                                        &user_icons,
+                                        &custom_state,
+                                        &theme,
+                                        &metrics,
+                                        tok_ready,
+                                        tok_today,
+                                    );
                                     apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
                                     need_board_paint = true;
                                 }
@@ -1419,6 +1819,8 @@ fn main() {
                 let cur = file_id(&cfg_path);
                 if cur.is_some() && cur != cfg_id {
                     cfg_id = reload_config(&cfg_path, &mut geom);
+                    user_icons = core_ffi::user_icons();
+                    custom_state.reload();
                     theme = build_theme();
                     bar.set_theme(theme.clone());
                 }
@@ -1432,7 +1834,21 @@ fn main() {
                 &mut tok_ready,
                 &mut tok_today,
             );
-            populate_chips(&bar, &icons, &theme, &metrics, tok_ready, tok_today);
+            populate_chips(
+                &bar,
+                &icons,
+                &user_icons,
+                &custom_state,
+                &theme,
+                &metrics,
+                tok_ready,
+                tok_today,
+            );
+            let tray_tip = match core_ffi::upd_note() {
+                Some(note) => format!("Chocobar - {note}"),
+                None => "Chocobar".to_string(),
+            };
+            host.sync_tray(core_ffi::cfg_show_tray(), &tray_tip);
             apply_bar_geometry(&mut host, &bar, &geom, now);
             need_bar_paint = true;
         }
