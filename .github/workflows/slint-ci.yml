@@ -90,6 +90,8 @@ jobs:
 
       - name: Build release binary (AppKit NSPanel)
         working-directory: slint
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
         run: cargo build -j 8 --release
 
       - name: Check version

@@ -392,7 +392,7 @@ fn main() {
             .flag_if_supported("-Wno-unused-parameter")
             .compile("chocobar_mac_host");
 
-        for fw in ["Cocoa", "CoreGraphics", "Foundation", "IOKit", "CoreAudio", "AudioToolbox"] {
+        for fw in ["Cocoa", "CoreGraphics", "QuartzCore", "Foundation", "IOKit", "CoreAudio", "AudioToolbox"] {
             println!("cargo:rustc-link-lib=framework={fw}");
         }
         println!("cargo:rustc-link-lib=curl");
