@@ -160,7 +160,8 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
     )
 }
 
-/// Stable FNV-1a + golden-angle ink per app/model key (taken from Linux v1.6.10).
+/// Stable FNV-1a + golden-angle pastel ink per app/model key.
+/// Kept muted so dots sit softly alongside the pastel card (matching README).
 pub fn key_color(key: &str) -> (u8, u8, u8) {
     let mut h: u64 = 1469598103934665603;
     for byte in key.bytes() {
@@ -169,9 +170,16 @@ pub fn key_color(key: &str) -> (u8, u8, u8) {
         h = h.wrapping_mul(1099511628211);
     }
     let hue = ((h % 1_000_003) as f64 * 137.50776405) % 360.0;
-    let sat = if ((h >> 40) & 1) != 0 { 0.68 } else { 0.54 };
-    let lig = 0.46 + 0.09 * ((h >> 41) % 3) as f64;
+    let sat = if ((h >> 40) & 1) != 0 { 0.30 } else { 0.22 };
+    let lig = 0.58 + 0.05 * ((h >> 41) % 3) as f64;
     hsl_to_rgb(hue, sat, lig)
+}
+
+/// Derive a soft frosted menu tint matching the bar's perceived glass color.
+/// Blending heavily toward off-white avoids turning a translucent bar tint
+/// (e.g. `#FFC0CB` at alpha 70) into a solid bright-pink popup menu.
+pub fn menu_bg_color(bar_tint: (u8, u8, u8), bar_alpha: i32) -> (u8, u8, u8) {
+    blend_rgb((0xFC, 0xFB, 0xFB), bar_tint, bar_alpha.clamp(24, 96))
 }
 
 /// Per-app named palette from Windows `p_ui.c`, falling back to `key_color`.
@@ -284,3 +292,74 @@ pub const MENU_ITEMS: &[MenuItemDef] = &[
     MenuItemDef { id: MENU_RELOAD, label: "Reload chocobar", separator: false },
     MenuItemDef { id: MENU_QUIT, label: "Quit chocobar", separator: false },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rgb_sat((r, g, b): (u8, u8, u8)) -> f64 {
+        let (rf, gf, bf) = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+        let max = rf.max(gf).max(bf);
+        let min = rf.min(gf).min(bf);
+        if (max - min) < 1e-6 {
+            0.0
+        } else {
+            let l = (max + min) / 2.0;
+            (max - min) / (1.0 - (2.0 * l - 1.0).abs())
+        }
+    }
+
+    #[test]
+    fn fmt_tokens_tiers() {
+        assert_eq!(fmt_tokens(-1), "\u{2014}");
+        assert_eq!(fmt_tokens(42), "42");
+        assert_eq!(fmt_tokens(1_250), "1.2k");
+        assert_eq!(fmt_tokens(38_400_000), "38.4M");
+        assert_eq!(fmt_tokens(17_970_000_000), "17.97B");
+    }
+
+    #[test]
+    fn key_color_stays_muted_pastel() {
+        for name in [
+            "deepseek-v4.1-flash",
+            "step-5-preview",
+            "GLM-5.4",
+            "Gemini 4 Hydrogen",
+            "magpie",
+            "antigravity",
+        ] {
+            let c = key_color(name);
+            assert!(
+                rgb_sat(c) <= 0.36,
+                "dot color for {name} too sharp: {c:?} (sat={:.2})",
+                rgb_sat(c)
+            );
+        }
+    }
+
+    #[test]
+    fn menu_bg_softens_bright_bar_tint() {
+        let pink = parse_hex_color("#FFC0CB", (0, 0, 0));
+        let frosted = menu_bg_color(pink, 70);
+        // Must be bright frosted blush, not raw solid #FFC0CB.
+        assert!(frosted.1 > 225 && frosted.2 > 230, "got {frosted:?}");
+    }
+
+    #[test]
+    fn donut_arc_bounds() {
+        assert_eq!(donut_arc_commands(0), "");
+        assert!(donut_arc_commands(50).contains(" 0 1 "));
+        assert!(donut_arc_commands(75).contains(" 1 1 "));
+        assert_eq!(
+            donut_arc_commands(100),
+            "M 40 10 A 30 30 0 1 1 40 70 A 30 30 0 1 1 40 10"
+        );
+    }
+
+    #[test]
+    fn parse_and_blend_helpers() {
+        assert_eq!(parse_hex_color("#D493AA", (0, 0, 0)), (0xD4, 0x93, 0xAA));
+        assert_eq!(parse_hex_color("bad", (1, 2, 3)), (1, 2, 3));
+        assert_eq!(blend_rgb((0, 0, 0), (255, 255, 255), 128), (127, 127, 127));
+    }
+}

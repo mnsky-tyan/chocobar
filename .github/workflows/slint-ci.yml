@@ -33,6 +33,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Lint and unit tests
+        working-directory: slint
+        run: |
+          cargo clippy -j 8 --all-targets -- -D warnings
+          cargo test -j 8
+
       - name: Build release binary
         working-directory: slint
         run: cargo build -j 8 --release

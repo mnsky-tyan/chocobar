@@ -752,7 +752,7 @@ pub fn subs_prov_wins(i: i32) -> (bool, Vec<SubsWindowData>) {
             rem: w.rem,
             used: w.used,
             total: w.total,
-            reset_at: w.reset_at as i64,
+            reset_at: w.reset_at,
         })
         .collect();
     (stale, wins)

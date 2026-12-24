@@ -104,7 +104,7 @@ component DashTable inherits Rectangle {
             }
             Text {
                 text: "INPUT";
-                width: 54px;
+                width: 52px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -113,7 +113,7 @@ component DashTable inherits Rectangle {
             }
             Text {
                 text: "OUTPUT";
-                width: 54px;
+                width: 52px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -140,7 +140,7 @@ component DashTable inherits Rectangle {
             }
             Text {
                 text: "CALLS";
-                width: 46px;
+                width: 52px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -161,7 +161,7 @@ component DashTable inherits Rectangle {
         }
 
         for r[idx] in root.rows : Rectangle {
-            height: 22px;
+            height: 23px;
             background: Math.mod(idx, 2) == 1 ? root.zebra-bg : transparent;
 
             // Theme-pink horizontal gradient share bar (Windows p_ui.c: pink@35% -> pinkDeep@35%).
@@ -199,7 +199,8 @@ component DashTable inherits Rectangle {
                         text: r.label;
                         color: root.fg;
                         font-family: root.font-family;
-                        font-size: 10.5px;
+                        font-size: 11px;
+                        font-weight: 700;
                         overflow: elide;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -208,7 +209,7 @@ component DashTable inherits Rectangle {
 
                 Text {
                     text: r.input-str;
-                    width: 54px;
+                    width: 52px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
@@ -217,7 +218,7 @@ component DashTable inherits Rectangle {
                 }
                 Text {
                     text: r.output-str;
-                    width: 54px;
+                    width: 52px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
@@ -244,7 +245,7 @@ component DashTable inherits Rectangle {
                 }
                 Text {
                     text: r.calls-str;
-                    width: 46px;
+                    width: 52px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
@@ -500,8 +501,8 @@ export component TokenDashWindow inherits Window {
 
             // ---- DAILY USAGE 26-week heatmap ----
             if root.has-data : Rectangle {
-                property <length> cell-size: 16px;
-                property <length> cell-gap: 3px;
+                property <length> cell-size: 17px;
+                property <length> cell-gap: 2px;
                 property <length> pitch: 19px;
                 property <length> grid-x: 38px;
                 property <length> grid-y: 44px;
@@ -545,7 +546,7 @@ export component TokenDashWindow inherits Window {
                         border-radius: 5px;
                         background: sw;
                         border-width: 0.5px;
-                        border-color: sw.darker(0.12);
+                        border-color: sw.darker(0.08);
                     }
                     Text {
                         text: "more";
@@ -590,7 +591,7 @@ export component TokenDashWindow inherits Window {
                     y: parent.grid-y + cell.row * parent.pitch;
                     width: parent.cell-size;
                     height: parent.cell-size;
-                    border-radius: 2.5px;
+                    border-radius: 2px;
                     opacity: cell.valid ? 1.0 : 0.0;
                     background: cell.level == 0 ? root.heat-ramp[0]
                         : cell.level == 1 ? root.heat-ramp[1]
@@ -601,7 +602,7 @@ export component TokenDashWindow inherits Window {
                         : (cell.valid && idx == root.hovered-cell-idx) ? 1.5px : 0.5px;
                     border-color: (cell.valid && cell.days-back == root.selected-days-back) ? root.pink-deep
                         : (cell.valid && idx == root.hovered-cell-idx) ? root.fg-dim
-                        : self.background.darker(0.10);
+                        : self.background.darker(0.06);
 
                     TouchArea {
                         enabled: cell.valid;

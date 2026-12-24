@@ -1256,8 +1256,28 @@ impl X11Host {
                 rects.as_ptr() as *mut xlib::XRectangle,
                 rects.len() as c_int,
             );
-            // ShapeInput (2) keeps rounded-corner alpha unclipped and click-through.
+            // ShapeInput (2): keeps rounded-corner alpha unclipped and click-through.
             xfixes::XFixesSetWindowShapeRegion(self.dpy, mwin, 2, 0, 0, rg);
+            // Enable KWin rounded acrylic blur behind the popup menu (the bar itself stays
+            // unblurred per repo AGENTS.md, while the floating menu sits over busy text).
+            let mut blur_rects: Vec<c_ulong> = Vec::with_capacity(rects.len() * 4);
+            for rr in &rects {
+                blur_rects.push(rr.x as c_ulong);
+                blur_rects.push(rr.y as c_ulong);
+                blur_rects.push(rr.width as c_ulong);
+                blur_rects.push(rr.height as c_ulong);
+            }
+            let blur_atom = intern(self.dpy, "_KDE_NET_WM_BLUR_BEHIND_REGION");
+            xlib::XChangeProperty(
+                self.dpy,
+                mwin,
+                blur_atom,
+                xlib::XA_CARDINAL,
+                32,
+                xlib::PropModeReplace,
+                blur_rects.as_ptr() as *const c_uchar,
+                blur_rects.len() as c_int,
+            );
             let mut cls_hint = xlib::XClassHint {
                 res_name: CString::new("chocobar-menu").unwrap().into_raw(),
                 res_class: CString::new("ChocobarMenu").unwrap().into_raw(),

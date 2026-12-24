@@ -561,6 +561,7 @@ fn make_chip(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn make_builtin_chip(
     id: i32,
     svg_id: i32,
@@ -599,10 +600,10 @@ fn resolve_custom_icon(
         ("bat", SVG_BAT),
     ];
     for &(name, id) in named {
-        if spec.eq_ignore_ascii_case(name) {
-            if let Some((cmds, w)) = icons.get(&id) {
-                return (cmds.clone(), *w, String::new());
-            }
+        if spec.eq_ignore_ascii_case(name)
+            && let Some((cmds, w)) = icons.get(&id)
+        {
+            return (cmds.clone(), *w, String::new());
         }
     }
     for ui in user_icons {
@@ -998,11 +999,14 @@ fn open_path(target: &str) {
 
 fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
     let tint = parse_hex_color(&core_ffi::cfg_string(cfg_str::TINT), (0xE8, 0xD8, 0xC3));
+    let bar_alpha = core_ffi::cfg_bg_alpha();
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
     let div = parse_hex_color(&core_ffi::cfg_string(cfg_str::DIVIDER), (0xD9, 0xCC, 0xB2));
     let acc = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK_DEEP), (0xD4, 0x93, 0xAA));
     let pink = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK), (0xF0, 0xDE, 0xE4));
-    let hover_rgb = blend_rgb(tint, pink, 96);
+    let menu_rgb = format::menu_bg_color(tint, bar_alpha);
+    let hover_rgb = blend_rgb(menu_rgb, pink, 90);
+    let border_rgb = blend_rgb(div, (255, 255, 255), 50);
     let start_checked = autostart_enabled().unwrap_or(false);
 
     let sw = platform::prepare_next_window();
@@ -1010,12 +1014,12 @@ fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
         return MENU_NONE;
     };
     let _ = menu_win.show();
-    menu_win.set_bg(rgb_color(tint, (0.97 * 255.0) as u8));
-    menu_win.set_border(rgb_color(div, (0.75 * 255.0) as u8));
+    menu_win.set_bg(rgb_color(menu_rgb, 232));
+    menu_win.set_border(rgb_color(border_rgb, 210));
     menu_win.set_fg(rgb_color(fg, 255));
-    menu_win.set_divider(rgb_color(div, (0.55 * 255.0) as u8));
+    menu_win.set_divider(rgb_color(div, 140));
     menu_win.set_accent(rgb_color(acc, 255));
-    menu_win.set_hover_bg(rgb_color(hover_rgb, 255));
+    menu_win.set_hover_bg(rgb_color(hover_rgb, 225));
     menu_win.set_font_family(theme.font_family.clone());
     menu_win.set_font_size(9.0);
     menu_win.set_radius(8.0);
@@ -1784,11 +1788,7 @@ fn main() {
                         let fit_h = win.get_content_height().max(260.0) as f64;
                         let prev_h = handle.h;
                         host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
-                        if handle.h != prev_h {
-                            need_board_paint = true;
-                        } else {
-                            need_board_paint = false;
-                        }
+                        need_board_paint = handle.h != prev_h;
                     }
                 }
                 ActiveBoard::Subs {
@@ -1829,11 +1829,7 @@ fn main() {
                         let fit_h = win.get_content_height().max(220.0) as f64;
                         let prev_h = handle.h;
                         host.board_fit_and_center(handle, fit_h, BOARD_RADIUS_CSS, false);
-                        if handle.h != prev_h {
-                            need_board_paint = true;
-                        } else {
-                            need_board_paint = false;
-                        }
+                        need_board_paint = handle.h != prev_h;
                     }
                 }
             }

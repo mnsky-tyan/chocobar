@@ -1,0 +1,95 @@
+{
+  "bar": {
+    "height": 30,
+    "gap": 12,
+    "follow": true,
+    "fontSize": 10,
+    "fontFamily": "Segoe Print",
+    "backgroundTint": "#E8D8C3",
+    "backgroundAlpha": 120,
+    "backdrop": "acrylic",
+    "radius": 8
+  },
+  "theme": {
+    "fg": "#080808",
+    "fgDim": "#5a5245",
+    "pink": "#F0DEE4",
+    "pinkDeep": "#D493AA",
+    "pinkBg": "#FEF7F9",
+    "yellow": "#D8C77A",
+    "warn": "#A00000",
+    "good": "#006400",
+    "divider": "#D9CCB2",
+    "iconColor": "#D493AA",
+    "iconOpacity": 90,
+    "heatmap": [
+      "#F1ECD8",
+      "#F6D8E0",
+      "#EFB7C7",
+      "#E28FB0",
+      "#C95E8F"
+    ]
+  },
+  "dashboard": {
+    "width": 900,
+    "height": 560
+  },
+  "tokens": {
+    "enabled": false,
+    "rescanMinutes": 1,
+    "appFilter": [],
+    "estimateMissingUsage": true,
+    "labels": {
+      "pi": "pi-wsl",
+      "zai": "Z.ai",
+      "zcode": "Zcode"
+    },
+    "sources": [
+      {
+        "app": "pi",
+        "path": "~/.pi/agent/sessions",
+        "enabled": false,
+        "recursive": true
+      },
+      {
+        "app": "zai",
+        "path": "~/.zai/agent/sessions",
+        "enabled": false,
+        "recursive": true
+      }
+    ]
+  },
+  "modules": {
+    "gpu": { "enabled": true },
+    "cpu": { "enabled": true, "warnAt": 85 },
+    "cputemp": { "enabled": true, "warnAt": 85 },
+    "ram": { "enabled": true, "warnAt": 90 },
+    "volume": { "enabled": true },
+    "battery": { "enabled": true },
+    "clock": { "enabled": true, "format": "{MMM} {dd} ({Wkk}) {HH}:{mm}" },
+    "shortcut": { "enabled": false, "label": "", "command": "" },
+    "pet": { "enabled": false, "label": "", "exePath": "" },
+    "custom": []
+  },
+  "subs": {
+    "enabled": false,
+    "intervalMinutes": 2,
+    "fetchTimeoutMs": 20000,
+    "rotateSec": 60,
+    "width": 880,
+    "height": 580,
+    "providers": [
+      {
+        "type": "chatgpt",
+        "enabled": false,
+        "label": "ChatGPT",
+        "authPath": "~/.codex/auth.json"
+      }
+    ]
+  },
+  "general": {
+    "showTray": false,
+    "checkUpdates": true,
+    "debug": false
+  }
+}
