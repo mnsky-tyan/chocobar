@@ -789,8 +789,7 @@ pub fn svg_icon_commands(id: c_int) -> (String, f32) {
             wmul = part.w;
         }
         let nsub = (part.path.nsub.max(0) as usize).min(SVG_MAXSUB);
-        for si in 0..nsub {
-            let sub = &part.path.s[si];
+        for sub in part.path.s.iter().take(nsub) {
             let npts = (sub.n.max(0) as usize).min(SVG_MAXPTS);
             if npts == 0 {
                 continue;
