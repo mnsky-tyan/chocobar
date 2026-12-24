@@ -274,7 +274,7 @@ pub fn populate_token_dash(
         let dtot = core_ffi::tok_day_total(days - 1 - selected_days_back).max(0);
         dash.set_scope_badge(SharedString::from(dstr.clone()));
         dash.set_selected_day_summary(SharedString::from(format!(
-            "Scoped to {dstr} · {} tokens (click cell again for all time)",
+            "Scoped to {dstr} · {} tokens",
             fmt_tokens(dtot)
         )));
     } else {
@@ -383,7 +383,18 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
     subs.set_pink_deep(rgb_color(pal.pink_deep, 255));
     subs.set_icon_color(rgb_color(pal.icon, 255));
     subs.set_icon_commands(SharedString::from(gauge_cmd));
+    // Measured font ink-center shifts: (box_center - ink_center) / em
+    let lower_ff = pal.font_family.to_ascii_lowercase();
+    let (digit_shift, left_shift) = if lower_ff.contains("segoe print") {
+        (-0.045_f32, 0.030_f32)
+    } else if lower_ff.contains("comic relief") {
+        (0.015_f32, 0.025_f32)
+    } else {
+        (0.010_f32, 0.015_f32)
+    };
     subs.set_font_family(SharedString::from(pal.font_family));
+    subs.set_digit_y_shift(digit_shift);
+    subs.set_left_y_shift(left_shift);
     subs.set_busy(busy);
 
     let epoch_ms = core_ffi::subs_fetched_epoch_ms();

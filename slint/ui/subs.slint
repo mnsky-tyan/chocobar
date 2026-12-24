@@ -54,6 +54,10 @@ export component SubsBoardWindow inherits Window {
     in property <color> icon-color: #d493aa;
     in property <string> icon-commands: "";
     in property <string> font-family: "Comic Neue";
+    // Ink-center correction fractions relative to font-size (box_center - ink_center) / em
+    // so donut percentages sit mathematically dead-center regardless of font metrics.
+    in property <float> digit-y-shift: 0.01;
+    in property <float> left-y-shift: 0.015;
     in property <length> radius: 10px;
     in property <bool> busy: false;
     in property <int> btn-hover: 0;
@@ -249,10 +253,10 @@ export component SubsBoardWindow inherits Window {
                             Rectangle { horizontal-stretch: 1; }
 
                             if panel.has-pill : Rectangle {
-                                width: pill-txt.preferred-width + 16px;
-                                height: 18px;
-                                y: (parent.height - 18px) / 2;
-                                border-radius: 9px;
+                                width: pill-txt.preferred-width + 20px;
+                                height: 21px;
+                                y: (parent.height - 21px) / 2;
+                                border-radius: 10.5px;
                                 background: panel.pill-bg;
                                 border-width: 1px;
                                 border-color: panel.pill-border;
@@ -276,14 +280,17 @@ export component SubsBoardWindow inherits Window {
                     // Body: side-by-side quota donuts sized cleanly for 1-2 or 3-4+ windows
                     body-row := HorizontalLayout {
                         property <bool> compact: panel.windows.length >= 3;
-                        property <length> pie-d: compact ? 62px : 92px;
+                        property <length> pie-d: compact ? 70px : 94px;
+                        property <length> pct-fs: compact ? 11px : 17px;
+                        property <length> sign-fs: compact ? 6.5px : 9.5px;
+                        property <length> sub-fs: compact ? 7.5px : 9.5px;
 
                         padding-left: 14px;
                         padding-right: 14px;
                         padding-top: 10px;
                         padding-bottom: 10px;
-                        spacing: compact ? 10px : 20px;
-                        height: panel.windows.length == 0 ? 48px : (compact ? 88px : 112px);
+                        spacing: compact ? 10px : 24px;
+                        height: panel.windows.length == 0 ? 48px : (compact ? 96px : 118px);
 
                         if panel.windows.length == 0 : Text {
                             text: panel.empty-text;
@@ -295,13 +302,19 @@ export component SubsBoardWindow inherits Window {
 
                         for win in panel.windows : HorizontalLayout {
                             horizontal-stretch: 1;
-                            spacing: body-row.compact ? 8px : 12px;
+                            spacing: body-row.compact ? 8px : 14px;
 
                             VerticalLayout {
                                 alignment: center;
                                 width: body-row.pie-d;
 
                                 Rectangle {
+                                    property <length> cy: body-row.pie-d / 2;
+                                    property <length> pct-box-h: body-row.pct-fs * 2.0;
+                                    property <length> sub-box-h: body-row.sub-fs * 2.0;
+                                    property <length> pct-target-cy: cy - (body-row.compact ? 5.2px : 7.2px);
+                                    property <length> sub-target-cy: cy + (body-row.compact ? 7.5px : 10.5px);
+
                                     width: body-row.pie-d;
                                     height: body-row.pie-d;
                                     background: transparent;
@@ -316,7 +329,7 @@ export component SubsBoardWindow inherits Window {
                                         viewbox-height: 80;
                                         commands: "M 40 10 A 30 30 0 1 1 40 70 A 30 30 0 1 1 40 10";
                                         stroke: root.track-color;
-                                        stroke-width: body-row.compact ? 7px : 11.5px;
+                                        stroke-width: body-row.compact ? 8px : 12px;
                                         fill: transparent;
                                     }
 
@@ -330,54 +343,72 @@ export component SubsBoardWindow inherits Window {
                                         viewbox-height: 80;
                                         commands: win.arc-commands;
                                         stroke: win.arc-color;
-                                        stroke-width: body-row.compact ? 7px : 11.5px;
+                                        stroke-width: body-row.compact ? 8px : 12px;
                                         stroke-line-cap: round;
                                         fill: transparent;
                                     }
 
-                                    VerticalLayout {
+                                    // Percentage + superscript '%' positioned by ink center inside the ring
+                                    HorizontalLayout {
+                                        x: 0px;
+                                        y: parent.pct-target-cy - parent.pct-box-h / 2 + body-row.pct-fs * root.digit-y-shift;
+                                        width: parent.width;
+                                        height: parent.pct-box-h;
                                         alignment: center;
-                                        spacing: -1px;
-                                        HorizontalLayout {
-                                            alignment: center;
-                                            spacing: 1px;
-                                            Text {
-                                                text: win.pct-text;
-                                                color: win.arc-color;
-                                                font-family: root.font-family;
-                                                font-size: body-row.compact ? 10px : 16.5px;
-                                                font-weight: 700;
-                                                vertical-alignment: bottom;
-                                            }
-                                            if win.pct-sign != "" : Text {
+                                        spacing: 1px;
+
+                                        Text {
+                                            text: win.pct-text;
+                                            color: win.arc-color;
+                                            font-family: root.font-family;
+                                            font-size: body-row.pct-fs;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                            height: 100%;
+                                        }
+                                        if win.pct-sign != "" : Rectangle {
+                                            width: sign-txt.preferred-width;
+                                            height: 100%;
+                                            background: transparent;
+                                            sign-txt := Text {
+                                                y: -(body-row.pct-fs * 0.14);
+                                                height: 100%;
                                                 text: win.pct-sign;
                                                 color: win.arc-color;
                                                 font-family: root.font-family;
-                                                font-size: body-row.compact ? 6.5px : 9.5px;
-                                                vertical-alignment: bottom;
+                                                font-size: body-row.sign-fs;
+                                                font-weight: 700;
+                                                vertical-alignment: center;
                                             }
                                         }
-                                        Text {
-                                            text: win.sub-text;
-                                            color: root.fg-dim;
-                                            font-family: root.font-family;
-                                            font-size: body-row.compact ? 6.5px : 9px;
-                                            horizontal-alignment: center;
-                                        }
+                                    }
+
+                                    // "left" caption positioned by ink center directly below percentage
+                                    Text {
+                                        x: 0px;
+                                        y: parent.sub-target-cy - parent.sub-box-h / 2 + body-row.sub-fs * root.left-y-shift;
+                                        width: parent.width;
+                                        height: parent.sub-box-h;
+                                        text: win.sub-text;
+                                        color: root.fg-dim;
+                                        font-family: root.font-family;
+                                        font-size: body-row.sub-fs;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
                                     }
                                 }
                             }
 
                             VerticalLayout {
                                 alignment: center;
-                                spacing: body-row.compact ? 1.5px : 2.5px;
+                                spacing: body-row.compact ? 1px : 2px;
                                 horizontal-stretch: 1;
 
                                 Text {
                                     text: win.label;
                                     color: root.fg;
                                     font-family: root.font-family;
-                                    font-size: body-row.compact ? 9.5px : 12.5px;
+                                    font-size: body-row.compact ? 10px : 13px;
                                     font-weight: 700;
                                     overflow: elide;
                                 }
@@ -385,14 +416,14 @@ export component SubsBoardWindow inherits Window {
                                     text: win.credit-line;
                                     color: root.fg-dim;
                                     font-family: root.font-family;
-                                    font-size: body-row.compact ? 8.5px : 10px;
+                                    font-size: body-row.compact ? 8.5px : 10.5px;
                                     overflow: elide;
                                 }
                                 Text {
                                     text: win.reset-line;
                                     color: root.fg-dim;
                                     font-family: root.font-family;
-                                    font-size: body-row.compact ? 8.5px : 10px;
+                                    font-size: body-row.compact ? 8.5px : 10.5px;
                                     overflow: elide;
                                 }
                             }

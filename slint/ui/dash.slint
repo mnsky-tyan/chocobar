@@ -69,13 +69,13 @@ component DashTable inherits Rectangle {
 
         // Subtle section header matching docs/img/tokens-dashboard.png
         HorizontalLayout {
-            height: 14px;
+            height: 16px;
             spacing: 6px;
             Text {
                 text: root.title;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 9.5px;
+                font-size: 10px;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -83,7 +83,7 @@ component DashTable inherits Rectangle {
                 text: "· " + root.scope-badge;
                 color: root.accent;
                 font-family: root.font-family;
-                font-size: 9px;
+                font-size: 9.5px;
                 font-weight: 700;
                 vertical-alignment: center;
             }
@@ -92,74 +92,76 @@ component DashTable inherits Rectangle {
 
         // Column headers (no divider rule under header, matching docs/img/tokens-dashboard.png)
         HorizontalLayout {
-            height: 14px;
+            height: 16px;
             spacing: 6px;
             Text {
                 text: root.col-name;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 8.5px;
+                font-size: 9px;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
             }
             Text {
                 text: "INPUT";
-                width: 48px;
+                width: 54px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 8.5px;
+                font-size: 9px;
             }
             Text {
                 text: "OUTPUT";
-                width: 48px;
+                width: 54px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 8.5px;
+                font-size: 9px;
             }
             if root.show-cache-r : Text {
                 text: "CACHE R";
-                width: 50px;
+                width: 56px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 8.5px;
+                font-size: 9px;
             }
             if root.show-cache-w : Text {
                 text: "CACHE W";
-                width: 50px;
+                width: 56px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 8.5px;
+                font-size: 9px;
             }
             Text {
                 text: "CALLS";
-                width: 44px;
+                width: 46px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 8.5px;
+                font-size: 9px;
             }
         }
+
+        Rectangle { height: 2px; background: transparent; }
 
         if root.rows.length == 0 : Text {
             text: root.empty-text;
             color: root.fg-dim;
             font-family: root.font-family;
-            font-size: 10px;
-            height: 20px;
+            font-size: 10.5px;
+            height: 22px;
             vertical-alignment: center;
         }
 
         for r[idx] in root.rows : Rectangle {
-            height: 19px;
+            height: 22px;
             background: Math.mod(idx, 2) == 1 ? root.zebra-bg : transparent;
 
             // Theme-pink horizontal gradient share bar (Windows p_ui.c: pink@35% -> pinkDeep@35%).
@@ -197,7 +199,7 @@ component DashTable inherits Rectangle {
                         text: r.label;
                         color: root.fg;
                         font-family: root.font-family;
-                        font-size: 10px;
+                        font-size: 10.5px;
                         overflow: elide;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -206,48 +208,48 @@ component DashTable inherits Rectangle {
 
                 Text {
                     text: r.input-str;
-                    width: 48px;
+                    width: 54px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 9.5px;
+                    font-size: 10.5px;
                 }
                 Text {
                     text: r.output-str;
-                    width: 48px;
+                    width: 54px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 9.5px;
+                    font-size: 10.5px;
                 }
                 if root.show-cache-r : Text {
                     text: r.cache-r-str;
-                    width: 50px;
+                    width: 56px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 9.5px;
+                    font-size: 10.5px;
                 }
                 if root.show-cache-w : Text {
                     text: r.cache-w-str;
-                    width: 50px;
+                    width: 56px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 9.5px;
+                    font-size: 10.5px;
                 }
                 Text {
                     text: r.calls-str;
-                    width: 44px;
+                    width: 46px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 9.5px;
+                    font-size: 10.5px;
                 }
             }
         }
@@ -256,8 +258,8 @@ component DashTable inherits Rectangle {
             text: root.more-text;
             color: root.fg-dim;
             font-family: root.font-family;
-            font-size: 9px;
-            height: 14px;
+            font-size: 9.5px;
+            height: 18px;
             vertical-alignment: center;
         }
     }
@@ -308,6 +310,7 @@ export component TokenDashWindow inherits Window {
     callback refresh-clicked();
     callback close-clicked();
     callback day-clicked(int);
+    callback clear-selection();
     callback cell-hovered(int);
 
     background: transparent;
@@ -322,6 +325,19 @@ export component TokenDashWindow inherits Window {
         border-width: 1px;
         border-color: root.border;
         clip: true;
+
+        // Background click handler: clicking anywhere outside a heatmap cell, refresh,
+        // or close resumes all-time view when a day is selected.
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: default;
+            clicked => {
+                if root.selected-days-back >= 0 {
+                    root.clear-selection();
+                }
+            }
+        }
 
         main-col := VerticalLayout {
             alignment: start;
@@ -445,10 +461,10 @@ export component TokenDashWindow inherits Window {
                 }
             }
 
-            // ---- 4 stat cards ----
+            // ---- 4 stat cards (tall enough for Segoe Print asc/desc with balanced padding) ----
             if root.has-data : HorizontalLayout {
                 spacing: 10px;
-                height: 52px;
+                height: 62px;
                 for c in root.stat-cards : Rectangle {
                     horizontal-stretch: 1;
                     border-radius: 10px;
@@ -456,26 +472,28 @@ export component TokenDashWindow inherits Window {
                     border-width: 1px;
                     border-color: root.border;
 
-                    VerticalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        padding-top: 7px;
-                        padding-bottom: 6px;
-                        spacing: 2px;
-
-                        Text {
-                            text: c.label;
-                            color: root.fg-dim;
-                            font-family: root.font-family;
-                            font-size: 10px;
-                        }
-                        Text {
-                            text: c.value;
-                            color: root.fg;
-                            font-family: root.font-family;
-                            font-size: 17.5px;
-                            font-weight: 700;
-                        }
+                    Text {
+                        x: 13px;
+                        y: 8px;
+                        width: parent.width - 26px;
+                        height: 18px;
+                        text: c.label;
+                        color: root.fg-dim;
+                        font-family: root.font-family;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: 13px;
+                        y: 25px;
+                        width: parent.width - 26px;
+                        height: 30px;
+                        text: c.value;
+                        color: root.fg;
+                        font-family: root.font-family;
+                        font-size: 17.5px;
+                        font-weight: 700;
+                        vertical-alignment: center;
                     }
                 }
             }
@@ -492,7 +510,7 @@ export component TokenDashWindow inherits Window {
                 background: root.card-bg;
                 border-width: 1px;
                 border-color: root.border;
-                height: root.selected-day-summary != "" ? 206px : 186px;
+                height: root.selected-day-summary != "" ? 210px : 186px;
 
                 // Header row: DAILY USAGE + legend
                 Text {
@@ -609,7 +627,7 @@ export component TokenDashWindow inherits Window {
                     text: root.selected-day-summary;
                     color: root.pink-deep;
                     font-family: root.font-family;
-                    font-size: 9.5px;
+                    font-size: 10px;
                     font-weight: 700;
                 }
             }

@@ -1062,6 +1062,16 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
         });
     }
     {
+        let sd = selected_day.clone();
+        let dd = dirty_data.clone();
+        win.on_clear_selection(move || {
+            if sd.get() >= 0 {
+                sd.set(-1);
+                dd.set(true);
+            }
+        });
+    }
+    {
         let wweak = win.as_weak();
         win.on_cell_hovered(move |idx| {
             if let Some(w) = wweak.upgrade() {
@@ -1075,9 +1085,9 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
                             "{} · {}",
                             cell.date_label, cell.total_label
                         )));
-                        // Main layout: padT(12) + titlebar(33) + gap(11) + stats(52) + gap(11) + gridY(44).
+                        // Main layout: padT(12) + titlebar(33) + gap(11) + stats(62) + gap(11) + gridY(44).
                         let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 63.0;
-                        let ty = 12.0 + 33.0 + 11.0 + 52.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
+                        let ty = 12.0 + 33.0 + 11.0 + 62.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
                         w.set_tooltip_x(tx);
                         w.set_tooltip_y(ty);
                     } else {
