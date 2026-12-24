@@ -192,6 +192,7 @@ pub enum BoardEvent {
     Leave,
     KeyPress { keysym: u32 },
     Configure { w: i32, h: i32 },
+    Moved { x: i32, y: i32 },
 }
 
 pub enum RoutedEvent {
@@ -921,7 +922,82 @@ impl X11Host {
         }
     }
 
+    fn wm_supports_moveresize(&self) -> bool {
+        unsafe {
+            let net_supported = intern(self.dpy, "_NET_SUPPORTED");
+            let moveresize = intern(self.dpy, "_NET_WM_MOVERESIZE");
+            let mut actual_type: xlib::Atom = 0;
+            let mut actual_fmt: c_int = 0;
+            let mut nitems: c_ulong = 0;
+            let mut bytes_after: c_ulong = 0;
+            let mut prop: *mut c_uchar = ptr::null_mut();
+            let rc = xlib::XGetWindowProperty(
+                self.dpy,
+                self.root,
+                net_supported,
+                0,
+                1024,
+                xlib::False,
+                xlib::XA_ATOM,
+                &mut actual_type,
+                &mut actual_fmt,
+                &mut nitems,
+                &mut bytes_after,
+                &mut prop,
+            );
+            if rc != 0 || prop.is_null() {
+                return false;
+            }
+            let atoms = std::slice::from_raw_parts(prop as *const xlib::Atom, nitems as usize);
+            let ok = atoms.contains(&moveresize);
+            xlib::XFree(prop as *mut c_void);
+            ok
+        }
+    }
+
+    fn window_root_origin(&self, win: xlib::Window, fallback_x: i32, fallback_y: i32) -> (i32, i32) {
+        let mut rx: c_int = fallback_x;
+        let mut ry: c_int = fallback_y;
+        let mut child: xlib::Window = 0;
+        let ok = unsafe {
+            xlib::XTranslateCoordinates(self.dpy, win, self.root, 0, 0, &mut rx, &mut ry, &mut child)
+        };
+        if ok != 0 { (rx, ry) } else { (fallback_x, fallback_y) }
+    }
+
     pub fn board_begin_drag(&self, b: &mut BoardHandle, x_root: i32, y_root: i32) {
+        if self.wm_supports_moveresize() {
+            // Hand the drag to the window manager (KWin, Mutter, XWayland, etc.)
+            // so dashboards can cross screen edges like normal windows without
+            // client-side XMoveWindow clamping or border-coordinate desync.
+            b.dragging = false;
+            unsafe {
+                xlib::XUngrabPointer(self.dpy, xlib::CurrentTime);
+                let mut cm: xlib::XEvent = mem::zeroed();
+                cm.client_message.type_ = xlib::ClientMessage;
+                cm.client_message.window = b.win;
+                cm.client_message.message_type = intern(self.dpy, "_NET_WM_MOVERESIZE");
+                cm.client_message.format = 32;
+                cm.client_message.data.set_long(0, x_root as c_long);
+                cm.client_message.data.set_long(1, y_root as c_long);
+                cm.client_message.data.set_long(2, 8); // _NET_WM_MOVERESIZE_MOVE
+                cm.client_message.data.set_long(3, 1); // Button1
+                cm.client_message.data.set_long(4, 1); // source: normal application
+                xlib::XSendEvent(
+                    self.dpy,
+                    self.root,
+                    xlib::False,
+                    xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask,
+                    &mut cm,
+                );
+                xlib::XFlush(self.dpy);
+            }
+            return;
+        }
+        // Fallback for WM-less displays (e.g. bare Xvfb): sync real origin first.
+        let (rx, ry) = self.window_root_origin(b.win, b.x, b.y);
+        b.x = rx;
+        b.y = ry;
         b.dragging = true;
         b.drag_dx = x_root - b.x;
         b.drag_dy = y_root - b.y;
@@ -1062,6 +1138,12 @@ impl X11Host {
                             out.push(RoutedEvent::Board(BoardEvent::KeyPress { keysym: ks }));
                         }
                         xlib::ConfigureNotify => {
+                            let (rx, ry) = if ev.configure.send_event != 0 {
+                                (ev.configure.x, ev.configure.y)
+                            } else {
+                                self.window_root_origin(bw, ev.configure.x, ev.configure.y)
+                            };
+                            out.push(RoutedEvent::Board(BoardEvent::Moved { x: rx, y: ry }));
                             out.push(RoutedEvent::Board(BoardEvent::Configure {
                                 w: ev.configure.width,
                                 h: ev.configure.height,

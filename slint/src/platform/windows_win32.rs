@@ -404,6 +404,8 @@ pub enum BoardEvent {
     Leave,
     KeyPress { keysym: u32 },
     Configure { w: i32, h: i32 },
+    #[allow(dead_code)]
+    Moved { x: i32, y: i32 },
 }
 
 pub enum RoutedEvent {

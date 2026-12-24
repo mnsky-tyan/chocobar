@@ -1457,6 +1457,11 @@ fn main() {
                                 close_board_now = true;
                             }
                         }
+                        BoardEvent::Moved { x, y } => {
+                            let bh = board.handle_mut();
+                            bh.x = x;
+                            bh.y = y;
+                        }
                         BoardEvent::Configure { w, h } => {
                             let bh = board.handle_mut();
                             if w != bh.w || h != bh.h {
