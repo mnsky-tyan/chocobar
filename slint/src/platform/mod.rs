@@ -20,7 +20,7 @@ pub use windows_win32::{
 pub mod macos_cocoa;
 #[cfg(target_os = "macos")]
 pub use macos_cocoa::{
-    BarEvent, BoardEvent, BoardHandle, RoutedEvent, MacHost as Host, dispatch_pointer_exit,
+    BarEvent, BoardEvent, BoardHandle, MacHost as Host, RoutedEvent, dispatch_pointer_exit,
     dispatch_pointer_left, dispatch_pointer_move, dispatch_pointer_press, dispatch_pointer_release,
     install_platform, prepare_next_window,
 };

@@ -56,11 +56,7 @@ fn run_command_capture(cmd: &str) -> Option<String> {
         c.args(["-c", cmd]);
         c
     };
-    let out = c
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = c.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -244,7 +240,11 @@ impl CustomState {
                     return;
                 }
             };
-            exec_shell_detached(&format!("{} {}", cfg.command, if on { "on" } else { "off" }));
+            exec_shell_detached(&format!(
+                "{} {}",
+                cfg.command,
+                if on { "on" } else { "off" }
+            ));
         } else {
             exec_shell_detached(&cfg.command);
         }

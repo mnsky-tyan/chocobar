@@ -82,9 +82,8 @@ impl Platform for SlintSoftwarePlatform {
 }
 
 pub fn install_platform() -> Result<(), PlatformError> {
-    slint::platform::set_platform(Box::new(SlintSoftwarePlatform)).map_err(|_| {
-        PlatformError::Other("Slint platform already installed".into())
-    })
+    slint::platform::set_platform(Box::new(SlintSoftwarePlatform))
+        .map_err(|_| PlatformError::Other("Slint platform already installed".into()))
 }
 
 pub fn prepare_next_window() -> Rc<MinimalSoftwareWindow> {
@@ -174,25 +173,68 @@ struct MotifHints {
 
 pub enum BarEvent {
     Expose,
-    ButtonPress { button: u32, x: i32, y: i32 },
-    ButtonRelease { button: u32, x_root: i32, y_root: i32 },
-    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonPress {
+        button: u32,
+        x: i32,
+        y: i32,
+    },
+    ButtonRelease {
+        button: u32,
+        x_root: i32,
+        y_root: i32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
     Leave,
-    Configure { w: i32, h: i32 },
+    Configure {
+        w: i32,
+        h: i32,
+    },
     #[allow(dead_code)]
-    TrayClick { button: u32, x_root: i32, y_root: i32 },
+    TrayClick {
+        button: u32,
+        x_root: i32,
+        y_root: i32,
+    },
 }
 
 pub enum BoardEvent {
     Expose,
     CloseRequested,
-    ButtonPress { button: u32, x: i32, y: i32, x_root: i32, y_root: i32 },
-    ButtonRelease { button: u32, x: i32, y: i32 },
-    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonPress {
+        button: u32,
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
+    ButtonRelease {
+        button: u32,
+        x: i32,
+        y: i32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
     Leave,
-    KeyPress { keysym: u32 },
-    Configure { w: i32, h: i32 },
-    Moved { x: i32, y: i32 },
+    KeyPress {
+        keysym: u32,
+    },
+    Configure {
+        w: i32,
+        h: i32,
+    },
+    Moved {
+        x: i32,
+        y: i32,
+    },
 }
 
 pub enum RoutedEvent {
@@ -438,8 +480,11 @@ impl X11Host {
             if self.region != 0 {
                 xfixes::XFixesDestroyRegion(self.dpy, self.region);
             }
-            self.region =
-                xfixes::XFixesCreateRegion(self.dpy, rects.as_ptr() as *mut xlib::XRectangle, rects.len() as c_int);
+            self.region = xfixes::XFixesCreateRegion(
+                self.dpy,
+                rects.as_ptr() as *mut xlib::XRectangle,
+                rects.len() as c_int,
+            );
             // ShapeInput (2): keeps transparent corners click-through while letting
             // Slint's anti-aliased ARGB alpha round the visual corners without clipping.
             xfixes::XFixesSetWindowShapeRegion(self.dpy, self.win, 2, 0, 0, self.region);
@@ -851,7 +896,13 @@ impl X11Host {
         }
     }
 
-    pub fn board_fit_and_center(&self, b: &mut BoardHandle, h_css: f64, radius_css: f64, recenter: bool) {
+    pub fn board_fit_and_center(
+        &self,
+        b: &mut BoardHandle,
+        h_css: f64,
+        radius_css: f64,
+        recenter: bool,
+    ) {
         let max_h = (self.screen_height() - 40).max(200);
         let new_h = ((h_css * self.scale + 0.5) as i32).clamp(180, max_h);
         let resized = new_h != b.h;
@@ -955,14 +1006,25 @@ impl X11Host {
         }
     }
 
-    fn window_root_origin(&self, win: xlib::Window, fallback_x: i32, fallback_y: i32) -> (i32, i32) {
+    fn window_root_origin(
+        &self,
+        win: xlib::Window,
+        fallback_x: i32,
+        fallback_y: i32,
+    ) -> (i32, i32) {
         let mut rx: c_int = fallback_x;
         let mut ry: c_int = fallback_y;
         let mut child: xlib::Window = 0;
         let ok = unsafe {
-            xlib::XTranslateCoordinates(self.dpy, win, self.root, 0, 0, &mut rx, &mut ry, &mut child)
+            xlib::XTranslateCoordinates(
+                self.dpy, win, self.root, 0, 0, &mut rx, &mut ry, &mut child,
+            )
         };
-        if ok != 0 { (rx, ry) } else { (fallback_x, fallback_y) }
+        if ok != 0 {
+            (rx, ry)
+        } else {
+            (fallback_x, fallback_y)
+        }
     }
 
     pub fn board_begin_drag(&self, b: &mut BoardHandle, x_root: i32, y_root: i32) {
@@ -1006,7 +1068,8 @@ impl X11Host {
                 self.dpy,
                 b.win,
                 xlib::True,
-                (xlib::ButtonReleaseMask | xlib::PointerMotionMask | xlib::ButtonMotionMask) as c_uint,
+                (xlib::ButtonReleaseMask | xlib::PointerMotionMask | xlib::ButtonMotionMask)
+                    as c_uint,
                 xlib::GrabModeAsync,
                 xlib::GrabModeAsync,
                 0,
@@ -1111,13 +1174,15 @@ impl X11Host {
                                 out.push(RoutedEvent::Board(BoardEvent::CloseRequested));
                             }
                         }
-                        xlib::ButtonPress => out.push(RoutedEvent::Board(BoardEvent::ButtonPress {
-                            button: ev.button.button,
-                            x: ev.button.x,
-                            y: ev.button.y,
-                            x_root: ev.button.x_root,
-                            y_root: ev.button.y_root,
-                        })),
+                        xlib::ButtonPress => {
+                            out.push(RoutedEvent::Board(BoardEvent::ButtonPress {
+                                button: ev.button.button,
+                                x: ev.button.x,
+                                y: ev.button.y,
+                                x_root: ev.button.x_root,
+                                y_root: ev.button.y_root,
+                            }))
+                        }
                         xlib::ButtonRelease => {
                             out.push(RoutedEvent::Board(BoardEvent::ButtonRelease {
                                 button: ev.button.button,
@@ -1293,7 +1358,8 @@ impl X11Host {
                 self.dpy,
                 mwin,
                 xlib::True,
-                (xlib::ButtonPressMask | xlib::ButtonReleaseMask | xlib::PointerMotionMask) as c_uint,
+                (xlib::ButtonPressMask | xlib::ButtonReleaseMask | xlib::PointerMotionMask)
+                    as c_uint,
                 xlib::GrabModeAsync,
                 xlib::GrabModeAsync,
                 0,
@@ -1445,7 +1511,8 @@ impl X11Host {
                                 hover
                             };
                             for _ in 0..MENU_ITEMS.len() {
-                                next = (next - 1 + MENU_ITEMS.len() as i32) % MENU_ITEMS.len() as i32;
+                                next =
+                                    (next - 1 + MENU_ITEMS.len() as i32) % MENU_ITEMS.len() as i32;
                                 if !MENU_ITEMS[next as usize].separator {
                                     break;
                                 }

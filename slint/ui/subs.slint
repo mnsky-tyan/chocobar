@@ -86,9 +86,9 @@ export component SubsBoardWindow inherits Window {
             alignment: start;
             padding-left: 18px;
             padding-right: 18px;
-            padding-top: 12px;
-            padding-bottom: 14px;
-            spacing: 12px;
+            padding-top: 10px;
+            padding-bottom: 12px;
+            spacing: 10px;
 
             // ---- Titlebar (draggable band) ----
             VerticalLayout {
@@ -214,7 +214,7 @@ export component SubsBoardWindow inherits Window {
 
                     // Head band matching p_ui.c: dot + label + plan + tinted status pill
                     Rectangle {
-                        height: 40px;
+                        height: 34px;
                         background: root.head-bg;
 
                         HorizontalLayout {
@@ -280,17 +280,17 @@ export component SubsBoardWindow inherits Window {
                     // Body: side-by-side quota donuts sized cleanly for 1-2 or 3-4+ windows
                     body-row := HorizontalLayout {
                         property <bool> compact: panel.windows.length >= 3;
-                        property <length> pie-d: compact ? 70px : 94px;
-                        property <length> pct-fs: compact ? 11px : 17px;
-                        property <length> sign-fs: compact ? 6.5px : 9.5px;
-                        property <length> sub-fs: compact ? 7.5px : 9.5px;
+                        property <length> pie-d: compact ? 86px : 112px;
+                        property <length> pct-fs: compact ? 13.5px : 20px;
+                        property <length> sign-fs: compact ? 8px : 11px;
+                        property <length> sub-fs: compact ? 9px : 10.5px;
 
                         padding-left: 14px;
                         padding-right: 14px;
-                        padding-top: 10px;
-                        padding-bottom: 10px;
-                        spacing: compact ? 10px : 24px;
-                        height: panel.windows.length == 0 ? 48px : (compact ? 96px : 118px);
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: compact ? 8px : 24px;
+                        height: panel.windows.length == 0 ? 44px : (compact ? 98px : 124px);
 
                         if panel.windows.length == 0 : Text {
                             text: panel.empty-text;
@@ -302,7 +302,7 @@ export component SubsBoardWindow inherits Window {
 
                         for win in panel.windows : HorizontalLayout {
                             horizontal-stretch: 1;
-                            spacing: body-row.compact ? 8px : 14px;
+                            spacing: body-row.compact ? 7px : 16px;
 
                             VerticalLayout {
                                 alignment: center;
@@ -312,14 +312,14 @@ export component SubsBoardWindow inherits Window {
                                     property <length> cy: body-row.pie-d / 2;
                                     property <length> pct-box-h: body-row.pct-fs * 2.0;
                                     property <length> sub-box-h: body-row.sub-fs * 2.0;
-                                    property <length> pct-target-cy: cy - (body-row.compact ? 5.2px : 7.2px);
-                                    property <length> sub-target-cy: cy + (body-row.compact ? 7.5px : 10.5px);
+                                    property <length> pct-target-cy: cy - (body-row.compact ? 6.5px : 8.5px);
+                                    property <length> sub-target-cy: cy + (body-row.compact ? 9.5px : 12.5px);
 
                                     width: body-row.pie-d;
                                     height: body-row.pie-d;
                                     background: transparent;
 
-                                    // Track ring (matching p_ui.c: wpen=12.57/96 ~= 13% of diameter)
+                                    // Track ring (r=34 in 80x80 viewBox so rings fill pie-d tightly)
                                     Path {
                                         width: parent.width;
                                         height: parent.height;
@@ -327,9 +327,9 @@ export component SubsBoardWindow inherits Window {
                                         viewbox-y: 0;
                                         viewbox-width: 80;
                                         viewbox-height: 80;
-                                        commands: "M 40 10 A 30 30 0 1 1 40 70 A 30 30 0 1 1 40 10";
+                                        commands: "M 40 6 A 34 34 0 1 1 40 74 A 34 34 0 1 1 40 6";
                                         stroke: root.track-color;
-                                        stroke-width: body-row.compact ? 8px : 12px;
+                                        stroke-width: body-row.compact ? 10px : 14px;
                                         fill: transparent;
                                     }
 
@@ -343,7 +343,7 @@ export component SubsBoardWindow inherits Window {
                                         viewbox-height: 80;
                                         commands: win.arc-commands;
                                         stroke: win.arc-color;
-                                        stroke-width: body-row.compact ? 8px : 12px;
+                                        stroke-width: body-row.compact ? 10px : 14px;
                                         stroke-line-cap: round;
                                         fill: transparent;
                                     }
@@ -438,7 +438,7 @@ export component SubsBoardWindow inherits Window {
                         DashedLine { line-color: root.border; horizontal-stretch: 1; }
                     }
                     HorizontalLayout {
-                        height: 25px;
+                        height: 21px;
                         padding-left: 14px;
                         padding-right: 14px;
                         Rectangle { horizontal-stretch: 1; }

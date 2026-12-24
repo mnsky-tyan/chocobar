@@ -271,7 +271,12 @@ unsafe extern "system" {
     fn ReleaseCapture() -> BOOL;
     fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
     fn GetSystemMetrics(nIndex: c_int) -> c_int;
-    fn SystemParametersInfoW(uiAction: UINT, uiParam: UINT, pvParam: *mut c_void, fWinIni: UINT) -> BOOL;
+    fn SystemParametersInfoW(
+        uiAction: UINT,
+        uiParam: UINT,
+        pvParam: *mut c_void,
+        fWinIni: UINT,
+    ) -> BOOL;
     fn GetDC(hWnd: HWND) -> HDC;
     fn ReleaseDC(hWnd: HWND, hDC: HDC) -> c_int;
     fn CreateCompatibleDC(hdc: HDC) -> HDC;
@@ -387,25 +392,68 @@ impl TargetPixel for BgraPremul {
 
 pub enum BarEvent {
     Expose,
-    ButtonPress { button: u32, x: i32, y: i32 },
-    ButtonRelease { button: u32, x_root: i32, y_root: i32 },
-    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonPress {
+        button: u32,
+        x: i32,
+        y: i32,
+    },
+    ButtonRelease {
+        button: u32,
+        x_root: i32,
+        y_root: i32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
     Leave,
-    Configure { w: i32, h: i32 },
-    TrayClick { button: u32, x_root: i32, y_root: i32 },
+    Configure {
+        w: i32,
+        h: i32,
+    },
+    TrayClick {
+        button: u32,
+        x_root: i32,
+        y_root: i32,
+    },
 }
 
 pub enum BoardEvent {
     Expose,
     CloseRequested,
-    ButtonPress { button: u32, x: i32, y: i32, x_root: i32, y_root: i32 },
-    ButtonRelease { button: u32, x: i32, y: i32 },
-    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonPress {
+        button: u32,
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
+    ButtonRelease {
+        button: u32,
+        x: i32,
+        y: i32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
     Leave,
-    KeyPress { keysym: u32 },
-    Configure { w: i32, h: i32 },
+    KeyPress {
+        keysym: u32,
+    },
+    Configure {
+        w: i32,
+        h: i32,
+    },
     #[allow(dead_code)]
-    Moved { x: i32, y: i32 },
+    Moved {
+        x: i32,
+        y: i32,
+    },
 }
 
 pub enum RoutedEvent {
@@ -447,9 +495,8 @@ impl Platform for SlintSoftwarePlatform {
 }
 
 pub fn install_platform() -> Result<(), PlatformError> {
-    slint::platform::set_platform(Box::new(SlintSoftwarePlatform)).map_err(|_| {
-        PlatformError::Other("Slint platform already installed".into())
-    })
+    slint::platform::set_platform(Box::new(SlintSoftwarePlatform))
+        .map_err(|_| PlatformError::Other("Slint platform already installed".into()))
 }
 
 pub fn prepare_next_window() -> Rc<MinimalSoftwareWindow> {
@@ -459,7 +506,10 @@ pub fn prepare_next_window() -> Rc<MinimalSoftwareWindow> {
 }
 
 fn wide(s: &str) -> Vec<u16> {
-    OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn lo_i16(lp: LPARAM) -> i32 {
@@ -470,24 +520,10 @@ fn hi_i16(lp: LPARAM) -> i32 {
     (((lp as usize) >> 16) as u16 as i16) as i32
 }
 
-unsafe extern "system" fn wnd_proc(
-    hwnd: HWND,
-    msg: UINT,
-    wp: WPARAM,
-    lp: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_PAINT
-        | WM_CLOSE
-        | WM_SIZE
-        | WM_KEYDOWN
-        | WM_MOUSEMOVE
-        | WM_LBUTTONDOWN
-        | WM_LBUTTONUP
-        | WM_RBUTTONDOWN
-        | WM_RBUTTONUP
-        | WM_MOUSELEAVE
-        | WM_CAPTURECHANGED
+        WM_PAINT | WM_CLOSE | WM_SIZE | WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONDOWN
+        | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSELEAVE | WM_CAPTURECHANGED
         | WM_TRAY => {
             let mut pt = POINT::default();
             unsafe { GetCursorPos(&mut pt) };
@@ -670,7 +706,11 @@ impl Win32Host {
 
     /// Find the first visible, non-iconic terminal matching `spec_cls` / `spec_title`.
     /// Returns `(x, y, width)` in device pixels.
-    pub fn find_target_terminal(&self, spec_cls: &str, spec_title: &str) -> Option<(i32, i32, i32)> {
+    pub fn find_target_terminal(
+        &self,
+        spec_cls: &str,
+        spec_title: &str,
+    ) -> Option<(i32, i32, i32)> {
         struct Search {
             spec_cls: String,
             spec_title: String,
@@ -847,7 +887,11 @@ impl Win32Host {
             let hw = unsafe {
                 let hinst = GetModuleHandleW(ptr::null());
                 CreateWindowExW(
-                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                    WS_EX_LAYERED
+                        | WS_EX_TOPMOST
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_NOACTIVATE
+                        | WS_EX_TRANSPARENT,
                     self.class_name.as_ptr(),
                     wide("ChocobarTip").as_ptr(),
                     WS_POPUP,
@@ -1426,8 +1470,8 @@ impl Win32Host {
                                     hover
                                 };
                                 for _ in 0..MENU_ITEMS.len() {
-                                    next =
-                                        (next - 1 + MENU_ITEMS.len() as i32) % MENU_ITEMS.len() as i32;
+                                    next = (next - 1 + MENU_ITEMS.len() as i32)
+                                        % MENU_ITEMS.len() as i32;
                                     if !MENU_ITEMS[next as usize].separator {
                                         break;
                                     }
@@ -1504,7 +1548,9 @@ pub fn autostart_set(on: bool) {
     let sub = wide(RUN_SUBKEY);
     let val_name = wide(AUTOSTART_NAME);
     let mut key: *mut c_void = ptr::null_mut();
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_WRITE, &mut key) } != ERROR_SUCCESS {
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sub.as_ptr(), 0, KEY_WRITE, &mut key) }
+        != ERROR_SUCCESS
+    {
         return;
     }
     if on {
@@ -1550,7 +1596,8 @@ pub fn autostart_heal() {
     {
         return;
     }
-    let cur = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
+    let cur =
+        String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
     if let Some(want_u16) = quoted_exe_path() {
         let want = String::from_utf16_lossy(&want_u16[..want_u16.len().saturating_sub(1)]);
         if !cur.eq_ignore_ascii_case(&want) {

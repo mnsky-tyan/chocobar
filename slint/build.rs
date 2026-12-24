@@ -72,8 +72,14 @@ fn assemble_core_tu(repo_root: &Path, out_path: &Path, target_os: &str) {
     };
     verify_parts_subsequence(repo_root, parts);
 
-    let base = read_lf(&repo_root.join("native/src/chocobar.c"), "native/src/chocobar.c");
-    let utils = read_lf(&repo_root.join("native/src/p_utils.c"), "native/src/p_utils.c");
+    let base = read_lf(
+        &repo_root.join("native/src/chocobar.c"),
+        "native/src/chocobar.c",
+    );
+    let utils = read_lf(
+        &repo_root.join("native/src/p_utils.c"),
+        "native/src/p_utils.c",
+    );
     let marker = "// --------------------------------------------------------------- config ----";
     assert!(
         base.contains(marker),
@@ -293,10 +299,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../linux/src/selfheal.c");
     println!("cargo:rerun-if-changed=../linux/src/geomwatch.js.inc");
 
-    let slint_cfg = slint_build::CompilerConfiguration::new()
-        .with_style("fluent-light".into());
-    slint_build::compile_with_config("ui/app.slint", slint_cfg)
-        .expect("compile ui/app.slint");
+    let slint_cfg = slint_build::CompilerConfiguration::new().with_style("fluent-light".into());
+    slint_build::compile_with_config("ui/app.slint", slint_cfg).expect("compile ui/app.slint");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -324,7 +328,9 @@ fn main() {
             .flag_if_supported("-Wno-unused-variable");
     }
     if target_os == "windows" {
-        core_cc.define("UNICODE", Some("1")).define("_UNICODE", Some("1"));
+        core_cc
+            .define("UNICODE", Some("1"))
+            .define("_UNICODE", Some("1"));
     }
     core_cc.compile("chocobar_core");
 
@@ -399,7 +405,15 @@ fn main() {
             .flag_if_supported("-Wno-unused-parameter")
             .compile("chocobar_mac_host");
 
-        for fw in ["Cocoa", "CoreGraphics", "QuartzCore", "Foundation", "IOKit", "CoreAudio", "AudioToolbox"] {
+        for fw in [
+            "Cocoa",
+            "CoreGraphics",
+            "QuartzCore",
+            "Foundation",
+            "IOKit",
+            "CoreAudio",
+            "AudioToolbox",
+        ] {
             println!("cargo:rustc-link-lib=framework={fw}");
         }
         println!("cargo:rustc-link-lib=curl");
@@ -407,10 +421,12 @@ fn main() {
         println!("cargo:rustc-link-lib=m");
         println!("cargo:rustc-link-lib=pthread");
     } else if target_os == "windows" {
-        bridge_cc.define("UNICODE", Some("1")).define("_UNICODE", Some("1"));
+        bridge_cc
+            .define("UNICODE", Some("1"))
+            .define("_UNICODE", Some("1"));
         for lib in [
-            "dwmapi", "pdh", "ole32", "gdi32", "winhttp", "msimg32",
-            "user32", "shell32", "advapi32", "ws2_32", "iphlpapi",
+            "dwmapi", "pdh", "ole32", "gdi32", "winhttp", "msimg32", "user32", "shell32",
+            "advapi32", "ws2_32", "iphlpapi",
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }

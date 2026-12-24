@@ -7,7 +7,11 @@ pub fn parse_hex_color(hex: &str, fallback: (u8, u8, u8)) -> (u8, u8, u8) {
         return fallback;
     }
     match u32::from_str_radix(&s[..6], 16) {
-        Ok(v) => (((v >> 16) & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, (v & 0xFF) as u8),
+        Ok(v) => (
+            ((v >> 16) & 0xFF) as u8,
+            ((v >> 8) & 0xFF) as u8,
+            (v & 0xFF) as u8,
+        ),
         Err(_) => fallback,
     }
 }
@@ -245,20 +249,20 @@ pub fn fmt_reset_countdown(reset_epoch_ms: i64) -> String {
     }
 }
 
-/// SVG arc path commands in an 80x80 viewBox (center 40,40, radius 30) starting at 12 o'clock.
+/// SVG arc path commands in an 80x80 viewBox (center 40,40, radius 34) starting at 12 o'clock.
 pub fn donut_arc_commands(pct_rem: i32) -> String {
     let p = pct_rem.clamp(0, 100) as f64;
     if p <= 0.1 {
         return String::new();
     }
     if p >= 99.9 {
-        return "M 40 10 A 30 30 0 1 1 40 70 A 30 30 0 1 1 40 10".to_string();
+        return "M 40 6 A 34 34 0 1 1 40 74 A 34 34 0 1 1 40 6".to_string();
     }
     let angle = (p / 100.0) * std::f64::consts::TAU;
-    let ex = 40.0 + 30.0 * angle.sin();
-    let ey = 40.0 - 30.0 * angle.cos();
+    let ex = 40.0 + 34.0 * angle.sin();
+    let ey = 40.0 - 34.0 * angle.cos();
     let large = if p > 50.0 { 1 } else { 0 };
-    format!("M 40 10 A 30 30 0 {large} 1 {ex:.2} {ey:.2}")
+    format!("M 40 6 A 34 34 0 {large} 1 {ex:.2} {ey:.2}")
 }
 
 // Menu IDs kept identical to native/src/p_ui.c and linux/src/menu.h.
@@ -280,17 +284,61 @@ pub struct MenuItemDef {
 }
 
 pub const MENU_ITEMS: &[MenuItemDef] = &[
-    MenuItemDef { id: MENU_TOKEN_DASH, label: "Token dashboard", separator: false },
-    MenuItemDef { id: MENU_SUBS_DASH, label: "Subscription dashboard", separator: false },
-    MenuItemDef { id: 0, label: "", separator: true },
-    MenuItemDef { id: MENU_AUTO_START, label: "Start on login", separator: false },
-    MenuItemDef { id: 0, label: "", separator: true },
-    MenuItemDef { id: MENU_EDIT, label: "Edit config", separator: false },
-    MenuItemDef { id: MENU_OPEN_DIR, label: "Open config folder", separator: false },
-    MenuItemDef { id: 0, label: "", separator: true },
-    MenuItemDef { id: MENU_UPDATES, label: "Check for updates", separator: false },
-    MenuItemDef { id: MENU_RELOAD, label: "Reload chocobar", separator: false },
-    MenuItemDef { id: MENU_QUIT, label: "Quit chocobar", separator: false },
+    MenuItemDef {
+        id: MENU_TOKEN_DASH,
+        label: "Token dashboard",
+        separator: false,
+    },
+    MenuItemDef {
+        id: MENU_SUBS_DASH,
+        label: "Subscription dashboard",
+        separator: false,
+    },
+    MenuItemDef {
+        id: 0,
+        label: "",
+        separator: true,
+    },
+    MenuItemDef {
+        id: MENU_AUTO_START,
+        label: "Start on login",
+        separator: false,
+    },
+    MenuItemDef {
+        id: 0,
+        label: "",
+        separator: true,
+    },
+    MenuItemDef {
+        id: MENU_EDIT,
+        label: "Edit config",
+        separator: false,
+    },
+    MenuItemDef {
+        id: MENU_OPEN_DIR,
+        label: "Open config folder",
+        separator: false,
+    },
+    MenuItemDef {
+        id: 0,
+        label: "",
+        separator: true,
+    },
+    MenuItemDef {
+        id: MENU_UPDATES,
+        label: "Check for updates",
+        separator: false,
+    },
+    MenuItemDef {
+        id: MENU_RELOAD,
+        label: "Reload chocobar",
+        separator: false,
+    },
+    MenuItemDef {
+        id: MENU_QUIT,
+        label: "Quit chocobar",
+        separator: false,
+    },
 ];
 
 #[cfg(test)]
@@ -352,7 +400,7 @@ mod tests {
         assert!(donut_arc_commands(75).contains(" 1 1 "));
         assert_eq!(
             donut_arc_commands(100),
-            "M 40 10 A 30 30 0 1 1 40 70 A 30 30 0 1 1 40 10"
+            "M 40 6 A 34 34 0 1 1 40 74 A 34 34 0 1 1 40 6"
         );
     }
 

@@ -63,13 +63,7 @@ unsafe extern "C" {
     fn macHostShow(win: *mut c_void, make_key: c_int);
     fn macHostHide(win: *mut c_void);
     fn macHostSetCursorHand(win: *mut c_void, hand: c_int);
-    fn macHostPresentBgra(
-        win: *mut c_void,
-        bgra: *const u8,
-        w_px: c_int,
-        h_px: c_int,
-        scale: f64,
-    );
+    fn macHostPresentBgra(win: *mut c_void, bgra: *const u8, w_px: c_int, h_px: c_int, scale: f64);
     fn macHostDestroy(win: *mut c_void);
     fn macHostPumpEvents(timeout_ms: c_int);
     fn macHostPopEvent(out: *mut CbMacEvent) -> c_int;
@@ -113,36 +107,89 @@ impl TargetPixel for BgraPremul {
     }
 
     fn from_rgb(red: u8, green: u8, blue: u8) -> Self {
-        Self { b: blue, g: green, r: red, a: 255 }
+        Self {
+            b: blue,
+            g: green,
+            r: red,
+            a: 255,
+        }
     }
 
     fn background() -> Self {
-        Self { b: 0, g: 0, r: 0, a: 0 }
+        Self {
+            b: 0,
+            g: 0,
+            r: 0,
+            a: 0,
+        }
     }
 }
 
 pub enum BarEvent {
     Expose,
-    ButtonPress { button: u32, x: i32, y: i32 },
-    ButtonRelease { button: u32, x_root: i32, y_root: i32 },
-    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonPress {
+        button: u32,
+        x: i32,
+        y: i32,
+    },
+    ButtonRelease {
+        button: u32,
+        x_root: i32,
+        y_root: i32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
     Leave,
-    Configure { w: i32, h: i32 },
+    Configure {
+        w: i32,
+        h: i32,
+    },
     #[allow(dead_code)]
-    TrayClick { button: u32, x_root: i32, y_root: i32 },
+    TrayClick {
+        button: u32,
+        x_root: i32,
+        y_root: i32,
+    },
 }
 
 pub enum BoardEvent {
     Expose,
     CloseRequested,
-    ButtonPress { button: u32, x: i32, y: i32, x_root: i32, y_root: i32 },
-    ButtonRelease { button: u32, x: i32, y: i32 },
-    Motion { x: i32, y: i32, x_root: i32, y_root: i32 },
+    ButtonPress {
+        button: u32,
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
+    ButtonRelease {
+        button: u32,
+        x: i32,
+        y: i32,
+    },
+    Motion {
+        x: i32,
+        y: i32,
+        x_root: i32,
+        y_root: i32,
+    },
     Leave,
-    KeyPress { keysym: u32 },
-    Configure { w: i32, h: i32 },
+    KeyPress {
+        keysym: u32,
+    },
+    Configure {
+        w: i32,
+        h: i32,
+    },
     #[allow(dead_code)]
-    Moved { x: i32, y: i32 },
+    Moved {
+        x: i32,
+        y: i32,
+    },
 }
 
 pub enum RoutedEvent {
@@ -181,9 +228,8 @@ impl Platform for SlintSoftwarePlatform {
 }
 
 pub fn install_platform() -> Result<(), PlatformError> {
-    slint::platform::set_platform(Box::new(SlintSoftwarePlatform)).map_err(|_| {
-        PlatformError::Other("Slint platform already installed".into())
-    })
+    slint::platform::set_platform(Box::new(SlintSoftwarePlatform))
+        .map_err(|_| PlatformError::Other("Slint platform already installed".into()))
 }
 
 pub fn prepare_next_window() -> Rc<MinimalSoftwareWindow> {
@@ -247,7 +293,11 @@ impl MacHost {
         (unsafe { macHostVisibleTopY() } as f64 * self.scale + 0.5) as i32
     }
 
-    pub fn find_target_terminal(&self, spec_cls: &str, spec_title: &str) -> Option<(i32, i32, i32)> {
+    pub fn find_target_terminal(
+        &self,
+        spec_cls: &str,
+        spec_title: &str,
+    ) -> Option<(i32, i32, i32)> {
         let c = CString::new(spec_cls).unwrap_or_default();
         let t = CString::new(spec_title).unwrap_or_default();
         let (mut x, mut y, mut w) = (0, 0, 0);
@@ -380,7 +430,13 @@ impl MacHost {
             renderer.render(&mut self.tip_pixels, wp as usize);
         });
         unsafe {
-            macHostSetFrame(self.tip_win, x, y, w_css.round() as c_int, h_css.round() as c_int);
+            macHostSetFrame(
+                self.tip_win,
+                x,
+                y,
+                w_css.round() as c_int,
+                h_css.round() as c_int,
+            );
             macHostPresentBgra(
                 self.tip_win,
                 self.tip_pixels.as_ptr() as *const u8,
@@ -529,13 +585,7 @@ impl MacHost {
             renderer.render(&mut b.pixels, w_usize);
         });
         unsafe {
-            macHostPresentBgra(
-                b.win,
-                b.pixels.as_ptr() as *const u8,
-                b.w,
-                b.h,
-                self.scale,
-            );
+            macHostPresentBgra(b.win, b.pixels.as_ptr() as *const u8, b.w, b.h, self.scale);
         }
     }
 
@@ -631,7 +681,15 @@ impl MacHost {
         let scr_h = unsafe { macHostScreenHeight() };
         let mx = at_x_pts.clamp(0, (scr_w - menu_w_css as i32).max(0));
         let my = at_y_pts.clamp(0, (scr_h - h_css as i32).max(0));
-        let mwin = unsafe { macHostCreatePopup(mx, my, menu_w_css.round() as c_int, h_css.round() as c_int, 0) };
+        let mwin = unsafe {
+            macHostCreatePopup(
+                mx,
+                my,
+                menu_w_css.round() as c_int,
+                h_css.round() as c_int,
+                0,
+            )
+        };
         if mwin.is_null() {
             return MENU_NONE;
         }
@@ -733,9 +791,14 @@ impl MacHost {
                             paint(hover, &mut buf);
                         }
                         0xff52 => {
-                            let mut next = if hover <= 0 { MENU_ITEMS.len() as i32 } else { hover };
+                            let mut next = if hover <= 0 {
+                                MENU_ITEMS.len() as i32
+                            } else {
+                                hover
+                            };
                             for _ in 0..MENU_ITEMS.len() {
-                                next = (next - 1 + MENU_ITEMS.len() as i32) % MENU_ITEMS.len() as i32;
+                                next =
+                                    (next - 1 + MENU_ITEMS.len() as i32) % MENU_ITEMS.len() as i32;
                                 if !MENU_ITEMS[next as usize].separator {
                                     break;
                                 }

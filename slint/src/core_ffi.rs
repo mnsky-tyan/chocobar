@@ -238,7 +238,12 @@ unsafe extern "C" {
     fn cbBridgeUpdStart();
     fn cbBridgeUpdNote(out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeTokAppLabel(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
-    fn cbBridgeSubsChip(txt: *mut c_char, txt_cap: c_int, tip: *mut c_char, tip_cap: c_int) -> c_int;
+    fn cbBridgeSubsChip(
+        txt: *mut c_char,
+        txt_cap: c_int,
+        tip: *mut c_char,
+        tip_cap: c_int,
+    ) -> c_int;
     fn cbBridgeSubsProvLabel(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeSubsProvPlan(i: c_int, out: *mut c_char, cap: c_int) -> c_int;
     fn cbBridgeSubsProvWins(i: c_int, out: *mut BridgeSubsWin, max_wins: c_int) -> c_int;
@@ -611,7 +616,12 @@ pub fn custom_chips() -> Vec<CustomChipCfg> {
     for i in 0..cnt {
         let mut s = |field: c_int| -> String {
             let n = unsafe {
-                cbBridgeCfgCustomStr(i, field, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int)
+                cbBridgeCfgCustomStr(
+                    i,
+                    field,
+                    buf.as_mut_ptr() as *mut c_char,
+                    buf.len() as c_int,
+                )
             };
             if n <= 0 {
                 String::new()
@@ -711,7 +721,8 @@ pub fn subs_prov_enabled(i: i32) -> bool {
 }
 pub fn subs_prov_label(i: i32) -> String {
     let mut buf = [0u8; 128];
-    let n = unsafe { cbBridgeSubsProvLabel(i, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
+    let n =
+        unsafe { cbBridgeSubsProvLabel(i, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
     if n <= 0 {
         String::new()
     } else {
@@ -765,7 +776,13 @@ pub fn subs_refetch_now() {
 }
 pub fn subs_fmt_num(n: i64) -> String {
     let mut buf = [0u8; 64];
-    let len = unsafe { cbBridgeSubsFmtNum(n as c_longlong, buf.as_mut_ptr() as *mut c_char, buf.len() as c_int) };
+    let len = unsafe {
+        cbBridgeSubsFmtNum(
+            n as c_longlong,
+            buf.as_mut_ptr() as *mut c_char,
+            buf.len() as c_int,
+        )
+    };
     if len <= 0 {
         String::new()
     } else {
@@ -813,7 +830,11 @@ pub fn now_sec() -> i64 {
 pub fn calendar_parts(epoch_sec: i64, is_utc: bool) -> [i32; 7] {
     let mut out = [0 as c_int; 7];
     unsafe {
-        cbBridgeLocalTime(epoch_sec as c_longlong, if is_utc { 1 } else { 0 }, out.as_mut_ptr());
+        cbBridgeLocalTime(
+            epoch_sec as c_longlong,
+            if is_utc { 1 } else { 0 },
+            out.as_mut_ptr(),
+        );
     }
     out
 }
@@ -860,11 +881,7 @@ pub fn pet_stop(path: &str) {
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub fn geom_script_source() -> &'static str {
-    unsafe {
-        CStr::from_ptr(cbBridgeGeomScript())
-            .to_str()
-            .unwrap_or("")
-    }
+    unsafe { CStr::from_ptr(cbBridgeGeomScript()).to_str().unwrap_or("") }
 }
 
 #[cfg(target_os = "linux")]

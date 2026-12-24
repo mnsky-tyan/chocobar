@@ -105,10 +105,29 @@ mod geom_linux {
 
     fn default_terminal_class(cls: &str) -> bool {
         const TERMS: &[&str] = &[
-            "kitty", "konsole", "alacritty", "foot", "wezterm", "org.wezfurlong.wezterm",
-            "ghostty", "com.mitchellh.ghostty", "xterm", "urxvt", "rxvt", "st", "terminator",
-            "tilix", "gnome-terminal-server", "org.gnome.Terminal", "xfce4-terminal", "lxterminal",
-            "qterminal", "cool-retro-term", "contour", "blackbox", "warp-terminal",
+            "kitty",
+            "konsole",
+            "alacritty",
+            "foot",
+            "wezterm",
+            "org.wezfurlong.wezterm",
+            "ghostty",
+            "com.mitchellh.ghostty",
+            "xterm",
+            "urxvt",
+            "rxvt",
+            "st",
+            "terminator",
+            "tilix",
+            "gnome-terminal-server",
+            "org.gnome.Terminal",
+            "xfce4-terminal",
+            "lxterminal",
+            "qterminal",
+            "cool-retro-term",
+            "contour",
+            "blackbox",
+            "warp-terminal",
         ];
         TERMS.iter().any(|t| cls.eq_ignore_ascii_case(t))
     }
@@ -483,7 +502,10 @@ fn build_theme() -> ThemeData {
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
     let fg_dim = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG_DIM), (0x5A, 0x52, 0x45));
     let pink = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK), (0xE8, 0xC7, 0xD0));
-    let pink_deep = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK_DEEP), (0xD4, 0x93, 0xAA));
+    let pink_deep = parse_hex_color(
+        &core_ffi::cfg_string(cfg_str::PINK_DEEP),
+        (0xD4, 0x93, 0xAA),
+    );
     let warn = parse_hex_color(&core_ffi::cfg_string(cfg_str::WARN), (0xA0, 0x00, 0x00));
     let good = parse_hex_color(&core_ffi::cfg_string(cfg_str::GOOD), (0x00, 0x64, 0x00));
     let yellow = parse_hex_color(&core_ffi::cfg_string(cfg_str::YELLOW), (0xD8, 0xC7, 0x7A));
@@ -577,7 +599,9 @@ fn make_builtin_chip(
         .get(&svg_id)
         .map(|(s, w)| (s.as_str(), *w))
         .unwrap_or(("", 1.0));
-    make_chip(id, cmds, "", wmul, icon_color, text, text_color, clickable, batt, tooltip)
+    make_chip(
+        id, cmds, "", wmul, icon_color, text, text_color, clickable, batt, tooltip,
+    )
 }
 
 fn resolve_custom_icon(
@@ -1002,7 +1026,10 @@ fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
     let bar_alpha = core_ffi::cfg_bg_alpha();
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
     let div = parse_hex_color(&core_ffi::cfg_string(cfg_str::DIVIDER), (0xD9, 0xCC, 0xB2));
-    let acc = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK_DEEP), (0xD4, 0x93, 0xAA));
+    let acc = parse_hex_color(
+        &core_ffi::cfg_string(cfg_str::PINK_DEEP),
+        (0xD4, 0x93, 0xAA),
+    );
     let pink = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK), (0xF0, 0xDE, 0xE4));
     let menu_rgb = format::menu_bg_color(tint, bar_alpha);
     let hover_rgb = blend_rgb(menu_rgb, pink, 90);
@@ -1091,7 +1118,8 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
                         )));
                         // Main layout: padT(12) + titlebar(33) + gap(11) + stats(62) + gap(11) + gridY(44).
                         let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 63.0;
-                        let ty = 12.0 + 33.0 + 11.0 + 62.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
+                        let ty =
+                            12.0 + 33.0 + 11.0 + 62.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
                         w.set_tooltip_x(tx);
                         w.set_tooltip_y(ty);
                     } else {
@@ -1180,12 +1208,7 @@ fn open_subs_board(host: &Host) -> ActiveBoard {
     }
 }
 
-fn toggle_board(
-    active: &mut Option<ActiveBoard>,
-    kind: i32,
-    host: &Host,
-    last_scan_epoch: i64,
-) {
+fn toggle_board(active: &mut Option<ActiveBoard>, kind: i32, host: &Host, last_scan_epoch: i64) {
     if let Some(cur) = active.take() {
         let same = cur.kind() == kind;
         host.close_board(match cur {
@@ -1228,8 +1251,8 @@ fn main() {
                 use std::io::Write;
                 #[cfg(target_os = "windows")]
                 platform::windows_win32::attach_parent_console();
-                let ver = option_env!("CHOCOBAR_SLINT_VERSION")
-                    .unwrap_or(env!("CARGO_PKG_VERSION"));
+                let ver =
+                    option_env!("CHOCOBAR_SLINT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
                 let _ = writeln!(std::io::stdout(), "{ver}");
                 return;
             }
@@ -1238,8 +1261,14 @@ fn main() {
                 #[cfg(target_os = "windows")]
                 platform::windows_win32::attach_parent_console();
                 let mut out = std::io::stdout();
-                let _ = writeln!(out, "chocobar-slint [--config PATH] [--open-dash|--open-subs]");
-                let _ = writeln!(out, "  Rust + Slint unified UI over the shared Chocobar C core");
+                let _ = writeln!(
+                    out,
+                    "chocobar-slint [--config PATH] [--open-dash|--open-subs]"
+                );
+                let _ = writeln!(
+                    out,
+                    "  Rust + Slint unified UI over the shared Chocobar C core"
+                );
                 let _ = writeln!(out, "  --version    print version and exit");
                 let _ = writeln!(out, "  --open-dash  open Token Usage board on startup");
                 let _ = writeln!(out, "  --open-subs  open Subscriptions board on startup");
@@ -1294,8 +1323,18 @@ fn main() {
     }
 
     let icons: HashMap<i32, (String, f32)> = [
-        SVG_BOW, SVG_DIAMOND, SVG_GAUGE, SVG_BOLT, SVG_CLOCK, SVG_GPU, SVG_CPU, SVG_TEMP, SVG_RAM,
-        SVG_VOL, SVG_MUTE, SVG_BAT,
+        SVG_BOW,
+        SVG_DIAMOND,
+        SVG_GAUGE,
+        SVG_BOLT,
+        SVG_CLOCK,
+        SVG_GPU,
+        SVG_CPU,
+        SVG_TEMP,
+        SVG_RAM,
+        SVG_VOL,
+        SVG_MUTE,
+        SVG_BAT,
     ]
     .into_iter()
     .map(|id| (id, core_ffi::svg_icon_commands(id)))
@@ -1422,7 +1461,8 @@ fn main() {
     }
 
     #[cfg(target_os = "linux")]
-    let wm_delete_atom = unsafe { x11::xlib::XInternAtom(host.dpy, c"WM_DELETE_WINDOW".as_ptr(), 0) };
+    let wm_delete_atom =
+        unsafe { x11::xlib::XInternAtom(host.dpy, c"WM_DELETE_WINDOW".as_ptr(), 0) };
     let mut events = Vec::new();
     let mut swallow_release = false;
     let mut last_tick = Instant::now();
@@ -1436,7 +1476,9 @@ fn main() {
             .min(1000) as i32;
 
         #[cfg(target_os = "linux")]
-        let board_key = active_board.as_ref().map(|b| (b.handle().win, wm_delete_atom));
+        let board_key = active_board
+            .as_ref()
+            .map(|b| (b.handle().win, wm_delete_atom));
         #[cfg(not(target_os = "linux"))]
         let board_key = active_board.as_ref().map(|b| b.handle().win);
 
@@ -1473,7 +1515,12 @@ fn main() {
                                 need_board_paint = true;
                             }
                         }
-                        BoardEvent::Motion { x, y, x_root, y_root } => {
+                        BoardEvent::Motion {
+                            x,
+                            y,
+                            x_root,
+                            y_root,
+                        } => {
                             if board.handle().dragging {
                                 host.board_drag_move(board.handle_mut(), x_root, y_root);
                             } else {
@@ -1657,7 +1704,9 @@ fn main() {
                                 MENU_EDIT => open_path(&cfg_path),
                                 MENU_OPEN_DIR => open_path(&config_dir_of(&cfg_path)),
                                 MENU_UPDATES => {
-                                    open_path("https://github.com/mnsky-tyan/chocobar/releases/latest");
+                                    open_path(
+                                        "https://github.com/mnsky-tyan/chocobar/releases/latest",
+                                    );
                                 }
                                 MENU_RELOAD => {
                                     cfg_id = reload_config(&cfg_path, &mut geom);
@@ -1719,7 +1768,9 @@ fn main() {
                                 }
                                 MENU_OPEN_DIR => open_path(&config_dir_of(&cfg_path)),
                                 MENU_UPDATES => {
-                                    open_path("https://github.com/mnsky-tyan/chocobar/releases/latest");
+                                    open_path(
+                                        "https://github.com/mnsky-tyan/chocobar/releases/latest",
+                                    );
                                 }
                                 MENU_RELOAD => {
                                     cfg_id = reload_config(&cfg_path, &mut geom);
@@ -1781,7 +1832,12 @@ fn main() {
                     let cur_ver = core_ffi::tok_data_version();
                     if dirty_data.replace(false) || cur_ver != *shown_ver {
                         *shown_ver = cur_ver;
-                        boards::populate_token_dash(win, selected_day.get(), last_scan_epoch, false);
+                        boards::populate_token_dash(
+                            win,
+                            selected_day.get(),
+                            last_scan_epoch,
+                            false,
+                        );
                         // Force one layout/render pass before reading content-height so growing back
                         // from a sparse scoped day to all days never reads the stale slim height.
                         host.board_present_slint(handle, sw);
@@ -1835,16 +1891,19 @@ fn main() {
             }
         }
 
-        if close_board_now
-            && let Some(cur) = active_board.take()
-        {
+        if close_board_now && let Some(cur) = active_board.take() {
             host.close_board(match cur {
                 ActiveBoard::Token { handle, .. } | ActiveBoard::Subs { handle, .. } => handle,
             });
             need_board_paint = false;
         }
         if pending_board_toggle != 0 {
-            toggle_board(&mut active_board, pending_board_toggle, &host, last_scan_epoch);
+            toggle_board(
+                &mut active_board,
+                pending_board_toggle,
+                &host,
+                last_scan_epoch,
+            );
             need_board_paint = false;
         }
 
@@ -1895,9 +1954,7 @@ fn main() {
         if need_bar_paint && !host.hidden {
             host.present_slint(&bar_sw);
         }
-        if need_board_paint
-            && let Some(board) = active_board.as_mut()
-        {
+        if need_board_paint && let Some(board) = active_board.as_mut() {
             match board {
                 ActiveBoard::Token { handle, sw, .. } | ActiveBoard::Subs { handle, sw, .. } => {
                     host.board_present_slint(handle, sw);

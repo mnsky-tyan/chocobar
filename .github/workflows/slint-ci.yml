@@ -7,6 +7,7 @@ on:
       - 'feat/slint-poc'
     paths:
       - 'slint/**'
+      - 'config.example.json'
       - '.github/workflows/slint-ci.yml'
 
 permissions:
@@ -29,13 +30,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxrender-dev libxfixes-dev libxcursor-dev \
             libdbus-1-dev libcurl4-openssl-dev libfontconfig1-dev \
-            xvfb xdotool dbus-x11
+            xvfb xdotool dbus-x11 x11-utils shellcheck
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Lint and unit tests
+      - name: Static checks, lint, and unit tests
         working-directory: slint
         run: |
+          python3 -m json.tool ../config.example.json >/dev/null
+          shellcheck tests/behaviour.sh
+          cargo fmt --check
           cargo clippy -j 8 --all-targets -- -D warnings
           cargo test -j 8
 
@@ -48,6 +52,10 @@ jobs:
         run: |
           ./target/release/chocobar-slint --version
           ! ldd ./target/release/chocobar-slint | grep -iE "cairo|libGL|vulkan|wayland|libQt"
+
+      - name: Behaviour tests (Xvfb)
+        working-directory: slint
+        run: bash tests/behaviour.sh ./target/release/chocobar-slint
 
       - uses: actions/upload-artifact@v7
         with:

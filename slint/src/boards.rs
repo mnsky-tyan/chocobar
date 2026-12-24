@@ -36,7 +36,10 @@ struct Palette {
 fn load_palette() -> Palette {
     let bg = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK_BG), (0xFE, 0xF7, 0xF9));
     let pink = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK), (0xF0, 0xDE, 0xE4));
-    let pink_deep = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK_DEEP), (0xD4, 0x93, 0xAA));
+    let pink_deep = parse_hex_color(
+        &core_ffi::cfg_string(cfg_str::PINK_DEEP),
+        (0xD4, 0x93, 0xAA),
+    );
     let divider = parse_hex_color(&core_ffi::cfg_string(cfg_str::DIVIDER), (0xD9, 0xCC, 0xB2));
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
     let fg_dim = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG_DIM), (0x5A, 0x52, 0x45));
@@ -57,7 +60,10 @@ fn load_palette() -> Palette {
         (0xC9, 0x5E, 0x8F),
     ];
     let ramp = std::array::from_fn(|i| {
-        parse_hex_color(&core_ffi::cfg_string(cfg_str::HEAT_0 + i as i32), defaults[i])
+        parse_hex_color(
+            &core_ffi::cfg_string(cfg_str::HEAT_0 + i as i32),
+            defaults[i],
+        )
     });
     // Exact Windows dashResolveTheme() formulas from native/src/p_ui.c:1653-1655 & 1807-1808.
     let card_bg = blend_rgb(bg, (255, 255, 255), 64);
@@ -429,13 +435,28 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
                 }
             }
             let (has_pill, pill_text, pill_col, pill_bg) = if stale {
-                (true, "STALE", pal.yellow, blend_rgb(pal.head_bg, pal.yellow, 31))
+                (
+                    true,
+                    "STALE",
+                    pal.yellow,
+                    blend_rgb(pal.head_bg, pal.yellow, 31),
+                )
             } else if !any_w {
                 (false, "", pal.fg_dim, pal.head_bg)
             } else if lowest <= 0 {
-                (true, "CAPPED", pal.warn, blend_rgb(pal.head_bg, pal.warn, 20))
+                (
+                    true,
+                    "CAPPED",
+                    pal.warn,
+                    blend_rgb(pal.head_bg, pal.warn, 20),
+                )
             } else if lowest <= 10 {
-                (true, "NEAR CAP", pal.warn, blend_rgb(pal.head_bg, pal.warn, 20))
+                (
+                    true,
+                    "NEAR CAP",
+                    pal.warn,
+                    blend_rgb(pal.head_bg, pal.warn, 20),
+                )
             } else {
                 (true, "OK", pal.good, blend_rgb(pal.head_bg, pal.good, 20))
             };

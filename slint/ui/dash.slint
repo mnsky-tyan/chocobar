@@ -75,8 +75,9 @@ component DashTable inherits Rectangle {
                 text: root.title;
                 color: root.fg-dim;
                 font-family: root.font-family;
-                font-size: 10px;
-                font-weight: 700;
+                font-size: 11px;
+                font-weight: 400;
+                letter-spacing: 0.6px;
                 vertical-alignment: center;
             }
             if root.scope-badge != "" : Text {
@@ -104,7 +105,7 @@ component DashTable inherits Rectangle {
             }
             Text {
                 text: "INPUT";
-                width: 52px;
+                width: 54px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -113,7 +114,7 @@ component DashTable inherits Rectangle {
             }
             Text {
                 text: "OUTPUT";
-                width: 52px;
+                width: 54px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -122,7 +123,7 @@ component DashTable inherits Rectangle {
             }
             if root.show-cache-r : Text {
                 text: "CACHE R";
-                width: 56px;
+                width: 58px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -131,7 +132,7 @@ component DashTable inherits Rectangle {
             }
             if root.show-cache-w : Text {
                 text: "CACHE W";
-                width: 56px;
+                width: 58px;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 color: root.fg-dim;
@@ -155,7 +156,7 @@ component DashTable inherits Rectangle {
             text: root.empty-text;
             color: root.fg-dim;
             font-family: root.font-family;
-            font-size: 10.5px;
+            font-size: 11px;
             height: 22px;
             vertical-alignment: center;
         }
@@ -200,7 +201,7 @@ component DashTable inherits Rectangle {
                         color: root.fg;
                         font-family: root.font-family;
                         font-size: 11px;
-                        font-weight: 700;
+                        font-weight: 400;
                         overflow: elide;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -209,39 +210,39 @@ component DashTable inherits Rectangle {
 
                 Text {
                     text: r.input-str;
-                    width: 52px;
+                    width: 54px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 10.5px;
+                    font-size: 11px;
                 }
                 Text {
                     text: r.output-str;
-                    width: 52px;
+                    width: 54px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 10.5px;
+                    font-size: 11px;
                 }
                 if root.show-cache-r : Text {
                     text: r.cache-r-str;
-                    width: 56px;
+                    width: 58px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 10.5px;
+                    font-size: 11px;
                 }
                 if root.show-cache-w : Text {
                     text: r.cache-w-str;
-                    width: 56px;
+                    width: 58px;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 10.5px;
+                    font-size: 11px;
                 }
                 Text {
                     text: r.calls-str;
@@ -250,7 +251,7 @@ component DashTable inherits Rectangle {
                     vertical-alignment: center;
                     color: root.fg;
                     font-family: root.font-family;
-                    font-size: 10.5px;
+                    font-size: 11px;
                 }
             }
         }
@@ -259,7 +260,7 @@ component DashTable inherits Rectangle {
             text: root.more-text;
             color: root.fg-dim;
             font-family: root.font-family;
-            font-size: 9.5px;
+            font-size: 10px;
             height: 18px;
             vertical-alignment: center;
         }
@@ -395,7 +396,7 @@ export component TokenDashWindow inherits Window {
                             text: root.busy ? "..." : "refresh";
                             color: rf-ta.has-hover || root.btn-hover == 1 ? root.pink-deep : root.fg-dim;
                             font-family: root.font-family;
-                            font-size: 10.5px;
+                            font-size: 11px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             width: 100%;
@@ -481,7 +482,7 @@ export component TokenDashWindow inherits Window {
                         text: c.label;
                         color: root.fg-dim;
                         font-family: root.font-family;
-                        font-size: 10.5px;
+                        font-size: 10px;
                         vertical-alignment: center;
                     }
                     Text {
@@ -492,7 +493,7 @@ export component TokenDashWindow inherits Window {
                         text: c.value;
                         color: root.fg;
                         font-family: root.font-family;
-                        font-size: 17.5px;
+                        font-size: 17px;
                         font-weight: 700;
                         vertical-alignment: center;
                     }
@@ -520,8 +521,9 @@ export component TokenDashWindow inherits Window {
                     text: "DAILY USAGE";
                     color: root.fg-dim;
                     font-family: root.font-family;
-                    font-size: 10px;
-                    font-weight: 700;
+                    font-size: 11px;
+                    font-weight: 400;
+                    letter-spacing: 0.6px;
                 }
 
                 HorizontalLayout {
