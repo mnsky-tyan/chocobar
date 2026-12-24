@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libx11-dev libxrender-dev libxfixes-dev libxcursor-dev \
             libdbus-1-dev libcurl4-openssl-dev libfontconfig1-dev \
-            xvfb xdotool dbus-x11 x11-utils shellcheck
+            xvfb xdotool dbus-x11 x11-utils x11-xserver-utils shellcheck
 
       - uses: dtolnay/rust-toolchain@stable
 
