@@ -233,8 +233,8 @@ scale = 1.59375  # 153 / 96
 for wk in range(26):
     for dow in range(7):
         if (25 - wk) * 7 + end_dow - dow == days_back:
-            cx = int((18 + 38 + wk * 19 + 8) * scale)
-            cy = int((12 + 33 + 11 + 62 + 11 + 44 + dow * 19 + 8) * scale)
+            cx = int((16 + 36 + wk * 17 + 7) * scale)
+            cy = int((10 + 31 + 8 + 54 + 8 + 38 + dow * 17 + 7) * scale)
             print(cx, cy)
             raise SystemExit(0)
 raise SystemExit("cell not found")

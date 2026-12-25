@@ -280,17 +280,17 @@ export component SubsBoardWindow inherits Window {
                     // Body: side-by-side quota donuts sized cleanly for 1-2 or 3-4+ windows
                     body-row := HorizontalLayout {
                         property <bool> compact: panel.windows.length >= 3;
-                        property <length> pie-d: compact ? 86px : 112px;
-                        property <length> pct-fs: compact ? 13.5px : 20px;
-                        property <length> sign-fs: compact ? 8px : 11px;
-                        property <length> sub-fs: compact ? 9px : 10.5px;
+                        property <length> pie-d: compact ? 74px : 88px;
+                        property <length> pct-fs: compact ? 11.5px : 16px;
+                        property <length> sign-fs: compact ? 7px : 9.5px;
+                        property <length> sub-fs: compact ? 8px : 9px;
 
                         padding-left: 14px;
                         padding-right: 14px;
                         padding-top: 6px;
                         padding-bottom: 6px;
                         spacing: compact ? 8px : 24px;
-                        height: panel.windows.length == 0 ? 44px : (compact ? 98px : 124px);
+                        height: panel.windows.length == 0 ? 44px : (compact ? 90px : 104px);
 
                         if panel.windows.length == 0 : Text {
                             text: panel.empty-text;
@@ -312,14 +312,14 @@ export component SubsBoardWindow inherits Window {
                                     property <length> cy: body-row.pie-d / 2;
                                     property <length> pct-box-h: body-row.pct-fs * 2.0;
                                     property <length> sub-box-h: body-row.sub-fs * 2.0;
-                                    property <length> pct-target-cy: cy - (body-row.compact ? 6.5px : 8.5px);
-                                    property <length> sub-target-cy: cy + (body-row.compact ? 9.5px : 12.5px);
+                                    property <length> pct-target-cy: cy - (body-row.compact ? 5.5px : 7px);
+                                    property <length> sub-target-cy: cy + (body-row.compact ? 8px : 10px);
 
                                     width: body-row.pie-d;
                                     height: body-row.pie-d;
                                     background: transparent;
 
-                                    // Track ring (r=34 in 80x80 viewBox so rings fill pie-d tightly)
+                                    // Track ring (r=34 in 80x80 viewBox -> 85.8px outer @ pie-d 88px, matching README 86px)
                                     Path {
                                         width: parent.width;
                                         height: parent.height;
@@ -329,7 +329,7 @@ export component SubsBoardWindow inherits Window {
                                         viewbox-height: 80;
                                         commands: "M 40 6 A 34 34 0 1 1 40 74 A 34 34 0 1 1 40 6";
                                         stroke: root.track-color;
-                                        stroke-width: body-row.compact ? 10px : 14px;
+                                        stroke-width: body-row.compact ? 9px : 11px;
                                         fill: transparent;
                                     }
 
@@ -343,7 +343,7 @@ export component SubsBoardWindow inherits Window {
                                         viewbox-height: 80;
                                         commands: win.arc-commands;
                                         stroke: win.arc-color;
-                                        stroke-width: body-row.compact ? 10px : 14px;
+                                        stroke-width: body-row.compact ? 9px : 11px;
                                         stroke-line-cap: round;
                                         fill: transparent;
                                     }
@@ -408,7 +408,7 @@ export component SubsBoardWindow inherits Window {
                                     text: win.label;
                                     color: root.fg;
                                     font-family: root.font-family;
-                                    font-size: body-row.compact ? 10px : 13px;
+                                    font-size: body-row.compact ? 10px : 12.5px;
                                     font-weight: 700;
                                     overflow: elide;
                                 }
@@ -416,14 +416,14 @@ export component SubsBoardWindow inherits Window {
                                     text: win.credit-line;
                                     color: root.fg-dim;
                                     font-family: root.font-family;
-                                    font-size: body-row.compact ? 8.5px : 10.5px;
+                                    font-size: body-row.compact ? 8.5px : 10px;
                                     overflow: elide;
                                 }
                                 Text {
                                     text: win.reset-line;
                                     color: root.fg-dim;
                                     font-family: root.font-family;
-                                    font-size: body-row.compact ? 8.5px : 10.5px;
+                                    font-size: body-row.compact ? 8.5px : 10px;
                                     overflow: elide;
                                 }
                             }

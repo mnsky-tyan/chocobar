@@ -1041,12 +1041,12 @@ fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
         return MENU_NONE;
     };
     let _ = menu_win.show();
-    menu_win.set_bg(rgb_color(menu_rgb, 232));
-    menu_win.set_border(rgb_color(border_rgb, 210));
+    menu_win.set_bg(rgb_color(menu_rgb, 255));
+    menu_win.set_border(rgb_color(border_rgb, 255));
     menu_win.set_fg(rgb_color(fg, 255));
-    menu_win.set_divider(rgb_color(div, 140));
+    menu_win.set_divider(rgb_color(div, 180));
     menu_win.set_accent(rgb_color(acc, 255));
-    menu_win.set_hover_bg(rgb_color(hover_rgb, 225));
+    menu_win.set_hover_bg(rgb_color(hover_rgb, 255));
     menu_win.set_font_family(theme.font_family.clone());
     menu_win.set_font_size(9.0);
     menu_win.set_radius(8.0);
