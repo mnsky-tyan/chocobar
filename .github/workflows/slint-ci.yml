@@ -85,10 +85,11 @@ jobs:
         working-directory: slint
         shell: pwsh
         run: |
+          $want = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           $p = Start-Process -FilePath .\target\release\chocobar-slint.exe -ArgumentList "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput ver.txt -RedirectStandardError err.txt
           $out = (Get-Content ver.txt -Raw).Trim()
-          Write-Host "exit=$($p.ExitCode) version=$out"
-          if ($p.ExitCode -ne 0 -or -not ($out -match "slint")) {
+          Write-Host "exit=$($p.ExitCode) want=$want got=$out"
+          if ($p.ExitCode -ne 0 -or $out -ne $want) {
             if (Test-Path err.txt) { Get-Content err.txt }
             exit 1
           }
