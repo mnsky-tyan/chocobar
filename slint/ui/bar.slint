@@ -8,6 +8,8 @@ export struct ChipData {
     icon-stroke-mul: float,
     icon-color: color,
     has-icon: bool,
+    bg-color: color,
+    has-bg: bool,
     is-battery: bool,
     batt-pct: int,
     batt-ac: bool,
@@ -34,6 +36,8 @@ export struct ThemeData {
     radius: length,
     font-family: string,
     font-size: length,
+    bar-spacing: length,
+    bar-padding-x: length,
 }
 
 component ChipView inherits Rectangle {
@@ -49,7 +53,17 @@ component ChipView inherits Rectangle {
     min-width: row.preferred-width;
     preferred-width: row.preferred-width;
 
-    // Rounded hover pill behind clickable left-group chips (mirrors p_ui.c / main.c).
+    // Optional per-chip rounded pill background (modules.custom[].bgColor).
+    if chip.has-bg : Rectangle {
+        x: -6px;
+        y: 3px;
+        width: parent.width + 12px;
+        height: parent.height - 6px;
+        border-radius: 7px;
+        background: chip.bg-color;
+    }
+
+    // Rounded hover pill behind clickable chips (mirrors p_ui.c / main.c).
     if chip.clickable && hovered : Rectangle {
         x: -6px;
         y: 3px;
@@ -163,14 +177,16 @@ export component BarWindow inherits Window {
         radius: 8px,
         font-family: "Comic Neue",
         font-size: 10px,
+        bar-spacing: 14px,
+        bar-padding-x: 16px,
     };
     in property <[ChipData]> left-chips: [];
     in property <[ChipData]> right-chips: [];
     in property <int> hovered-chip-id: -1;
     out property <length> content-min-width:
-        16px + 18px
+        theme.bar-padding-x * 2
         + left-box.preferred-width
-        + ((left-chips.length > 0 && right-chips.length > 0) ? 14px : 0px)
+        + ((left-chips.length > 0 && right-chips.length > 0) ? theme.bar-spacing : 0px)
         + right-box.preferred-width;
 
     callback chip-clicked(int);
@@ -192,15 +208,15 @@ export component BarWindow inherits Window {
         clip: true;
 
         HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 18px;
+            padding-left: theme.bar-padding-x;
+            padding-right: theme.bar-padding-x;
             padding-top: 0px;
             padding-bottom: 0px;
             spacing: 0px;
 
             left-box := HorizontalLayout {
                 alignment: start;
-                spacing: 14px;
+                spacing: theme.bar-spacing;
                 horizontal-stretch: 0;
 
                 for chip in root.left-chips : ChipView {
@@ -220,13 +236,13 @@ export component BarWindow inherits Window {
 
             right-box := HorizontalLayout {
                 alignment: end;
-                spacing: 14px;
+                spacing: theme.bar-spacing;
                 horizontal-stretch: 0;
 
                 for chip in root.right-chips : ChipView {
                     chip: chip;
                     theme: root.theme;
-                    hovered: false;
+                    hovered: root.hovered-chip-id == chip.id;
                     clicked(id) => { root.chip-clicked(id); }
                     hover-changed(id, on) => { root.chip-hovered(id, on); }
                 }

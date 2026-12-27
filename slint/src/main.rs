@@ -19,11 +19,16 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 mod boards;
 mod core_ffi;
 mod custom;
+mod extra_cfg;
 mod format;
 mod instance;
 mod platform;
 
 slint::include_modules!();
+
+use extra_cfg::ExtraCfg;
+
+const DEFAULT_CONFIG_TEMPLATE: &str = include_str!("../../config.example.json");
 
 use core_ffi::{
     SVG_BAT, SVG_BOLT, SVG_BOW, SVG_CLOCK, SVG_CPU, SVG_DIAMOND, SVG_GAUGE, SVG_GPU, SVG_MUTE,
@@ -97,6 +102,55 @@ fn config_dir_of(cfg_path: &str) -> String {
         .map(|p| p.to_string_lossy().into_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| ".".to_string())
+}
+
+fn ensure_default_config(cfg_path: &str) {
+    let p = Path::new(cfg_path);
+    if p.exists() {
+        return;
+    }
+    if let Some(parent) = p.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = format!("{cfg_path}.tmp");
+    if fs::write(&tmp, DEFAULT_CONFIG_TEMPLATE).is_ok() {
+        let _ = fs::rename(&tmp, p);
+    }
+}
+
+fn opt_hex_color(hex: &str, fallback: slint::Color) -> slint::Color {
+    if hex.trim().is_empty() {
+        fallback
+    } else {
+        rgb_color(parse_hex_color(hex, (0x08, 0x08, 0x08)), 255)
+    }
+}
+
+fn prefix_label(prefix: &str, val: String) -> String {
+    if prefix.is_empty() {
+        val
+    } else {
+        format!("{prefix}{val}")
+    }
+}
+
+fn builtin_click_cmd(extra: &ExtraCfg, svg_id: i32) -> Option<&str> {
+    let key = match svg_id {
+        SVG_GPU => "gpu",
+        SVG_CPU => "cpu",
+        SVG_TEMP => "cputemp",
+        SVG_RAM => "ram",
+        SVG_VOL | SVG_MUTE => "volume",
+        SVG_BAT => "battery",
+        SVG_CLOCK => "clock",
+        _ => return None,
+    };
+    extra
+        .module(key)
+        .map(|m| m.click_cmd.as_str())
+        .filter(|s| !s.is_empty())
 }
 
 #[cfg(target_os = "linux")]
@@ -491,10 +545,12 @@ fn apply_bar_geometry(host: &mut Host, bar: &BarWindow, _geom: &GeomTracker, _no
     }
 }
 
-fn build_theme() -> ThemeData {
+fn build_theme(extra: &ExtraCfg) -> ThemeData {
     let tint = parse_hex_color(&core_ffi::cfg_string(cfg_str::TINT), (0xFB, 0xF2, 0xE2));
     let raw_alpha = core_ffi::cfg_bg_alpha();
-    let alpha = if raw_alpha > 0 && raw_alpha <= 255 {
+    let alpha = if extra.backdrop == "solid" {
+        255
+    } else if (0..=255).contains(&raw_alpha) {
         raw_alpha as u8
     } else {
         110
@@ -510,6 +566,12 @@ fn build_theme() -> ThemeData {
     let good = parse_hex_color(&core_ffi::cfg_string(cfg_str::GOOD), (0x00, 0x64, 0x00));
     let yellow = parse_hex_color(&core_ffi::cfg_string(cfg_str::YELLOW), (0xD8, 0xC7, 0x7A));
     let divider = parse_hex_color(&core_ffi::cfg_string(cfg_str::DIVIDER), (0xD9, 0xCC, 0xB2));
+    let border_rgb = if extra.bar_border_color.is_empty() {
+        divider
+    } else {
+        parse_hex_color(&extra.bar_border_color, divider)
+    };
+    let border_alpha = ((extra.bar_border_opacity as f32 / 100.0) * 255.0).round() as u8;
     let icon_hex = core_ffi::cfg_string(cfg_str::ICON_COLOR);
     let icon_rgb = if icon_hex.trim().is_empty() {
         pink_deep
@@ -517,7 +579,7 @@ fn build_theme() -> ThemeData {
         parse_hex_color(&icon_hex, pink_deep)
     };
     let raw_ico_op = core_ffi::cfg_icon_opacity();
-    let icon_opacity = if raw_ico_op > 0 && raw_ico_op <= 100 {
+    let icon_opacity = if (0..=100).contains(&raw_ico_op) {
         raw_ico_op as f32 / 100.0
     } else {
         0.9
@@ -531,7 +593,7 @@ fn build_theme() -> ThemeData {
 
     ThemeData {
         bg: rgb_color(tint, alpha),
-        border: rgb_color(divider, (0.55 * 255.0) as u8),
+        border: rgb_color(border_rgb, border_alpha),
         fg: rgb_color(fg, 255),
         fg_dim: rgb_color(fg_dim, 255),
         pink: rgb_color(pink, 255),
@@ -545,6 +607,8 @@ fn build_theme() -> ThemeData {
         radius,
         font_family: SharedString::from(font_family),
         font_size,
+        bar_spacing: extra.bar_spacing,
+        bar_padding_x: extra.bar_padding_x,
     }
 }
 
@@ -555,6 +619,7 @@ fn make_chip(
     icon_glyph: &str,
     wmul: f32,
     icon_color: slint::Color,
+    bg_color: Option<slint::Color>,
     text: String,
     text_color: slint::Color,
     clickable: bool,
@@ -565,6 +630,10 @@ fn make_chip(
         Some((p, ac, w)) => (true, p, ac, w),
         None => (false, 0, false, false),
     };
+    let (has_bg, bg_col) = match bg_color {
+        Some(c) => (true, c),
+        None => (false, slint::Color::from_argb_u8(0, 0, 0, 0)),
+    };
     ChipData {
         id,
         icon_commands: SharedString::from(icon_cmds),
@@ -572,6 +641,8 @@ fn make_chip(
         icon_stroke_mul: wmul,
         icon_color,
         has_icon: !icon_cmds.is_empty(),
+        bg_color: bg_col,
+        has_bg,
         is_battery,
         batt_pct,
         batt_ac,
@@ -600,7 +671,7 @@ fn make_builtin_chip(
         .map(|(s, w)| (s.as_str(), *w))
         .unwrap_or(("", 1.0));
     make_chip(
-        id, cmds, "", wmul, icon_color, text, text_color, clickable, batt, tooltip,
+        id, cmds, "", wmul, icon_color, None, text, text_color, clickable, batt, tooltip,
     )
 }
 
@@ -654,6 +725,7 @@ fn populate_chips(
     user_icons: &[UserIconCfg],
     custom_state: &custom::CustomState,
     theme: &ThemeData,
+    extra: &ExtraCfg,
     m: &core_ffi::OsMetrics,
     tok_ready: bool,
     tok_today: i64,
@@ -662,6 +734,7 @@ fn populate_chips(
     let mut right = Vec::new();
 
     if core_ffi::cfg_shortcut_enabled() {
+        let ex = extra.module("shortcut");
         let label = core_ffi::cfg_string(cfg_str::SHORTCUT_LABEL);
         let cmd = core_ffi::cfg_string(cfg_str::SHORTCUT_CMD);
         let tip = if cmd.trim().is_empty() {
@@ -669,13 +742,19 @@ fn populate_chips(
         } else {
             format!("Run: {cmd}")
         };
+        let ic = ex
+            .map(|e| opt_hex_color(&e.icon_color, theme.icon_color))
+            .unwrap_or(theme.icon_color);
+        let tc = ex
+            .map(|e| opt_hex_color(&e.color, theme.fg))
+            .unwrap_or(theme.fg);
         left.push(make_builtin_chip(
             SVG_BOLT,
             SVG_BOLT,
             icons,
-            theme.icon_color,
+            ic,
             label,
-            theme.fg,
+            tc,
             !cmd.trim().is_empty(),
             None,
             &tip,
@@ -683,7 +762,10 @@ fn populate_chips(
     }
 
     if core_ffi::cfg_pet_enabled() {
+        let ex = extra.module("pet");
         let label = core_ffi::cfg_string(cfg_str::PET_LABEL);
+        let path = core_ffi::cfg_string(cfg_str::PET_PATH);
+        let usable = core_ffi::pet_usable(&path);
         let running = m.pet_running != 0;
         let state = if running { "on" } else { "off" };
         let txt = if label.is_empty() {
@@ -691,38 +773,58 @@ fn populate_chips(
         } else {
             format!("{label} {state}")
         };
+        let ic = ex
+            .map(|e| opt_hex_color(&e.icon_color, theme.icon_color))
+            .unwrap_or(theme.icon_color);
+        let base_tc = if running { theme.good } else { theme.fg_dim };
+        let tc = if running {
+            ex.map(|e| opt_hex_color(&e.color, base_tc))
+                .unwrap_or(base_tc)
+        } else {
+            base_tc
+        };
+        let tip = if !usable {
+            "Set modules.pet.exePath in config.json".to_string()
+        } else if label.is_empty() {
+            "Toggle companion".to_string()
+        } else {
+            format!("Toggle {label}")
+        };
         left.push(make_builtin_chip(
-            SVG_BOW,
-            SVG_BOW,
-            icons,
-            theme.icon_color,
-            txt,
-            if running { theme.good } else { theme.fg_dim },
-            true,
-            None,
-            "",
+            SVG_BOW, SVG_BOW, icons, ic, txt, tc, usable, None, &tip,
         ));
     }
 
     if core_ffi::cfg_tokens_enabled() {
-        let txt = fmt_tokens(if tok_ready { tok_today } else { -1 });
+        let ex = extra.module("tokens");
+        let val = fmt_tokens(if tok_ready { tok_today } else { -1 });
+        let txt = ex
+            .map(|e| prefix_label(&e.label, val.clone()))
+            .unwrap_or(val);
+        let ic = ex
+            .map(|e| opt_hex_color(&e.icon_color, theme.yellow))
+            .unwrap_or(theme.yellow);
+        let tc = ex
+            .map(|e| opt_hex_color(&e.color, theme.fg_dim))
+            .unwrap_or(theme.fg_dim);
         left.push(make_builtin_chip(
             SVG_DIAMOND,
             SVG_DIAMOND,
             icons,
-            theme.yellow,
+            ic,
             txt,
-            theme.fg_dim,
+            tc,
             true,
             None,
-            "Token usage today",
+            "Token usage today (click for dashboard)",
         ));
     }
 
     if core_ffi::subs_enabled() {
+        let ex = extra.module("subs");
         let stale = core_ffi::subs_chip_stale();
         let rem = core_ffi::subs_chip_rem();
-        let mut tip_text = "Subscription plan remaining".to_string();
+        let mut tip_text = "Subscription plan remaining (click for board)".to_string();
         let (txt, col) = if rem == -1 {
             ("\u{2014}".to_string(), theme.fg_dim)
         } else if stale {
@@ -741,31 +843,64 @@ fn populate_chips(
             };
             (t, c)
         };
+        let txt = ex
+            .map(|e| prefix_label(&e.label, txt.clone()))
+            .unwrap_or(txt);
+        let ic = ex
+            .map(|e| opt_hex_color(&e.icon_color, theme.icon_color))
+            .unwrap_or(theme.icon_color);
+        let tc = if rem > 30 && rem <= 70 {
+            ex.map(|e| opt_hex_color(&e.color, col)).unwrap_or(col)
+        } else {
+            col
+        };
         left.push(make_builtin_chip(
-            SVG_GAUGE,
-            SVG_GAUGE,
-            icons,
-            theme.icon_color,
-            txt,
-            col,
-            true,
-            None,
-            &tip_text,
+            SVG_GAUGE, SVG_GAUGE, icons, ic, txt, tc, true, None, &tip_text,
         ));
     }
 
-    for (ci, cc) in custom_state.configs().iter().enumerate() {
+    let push_custom = |ci: usize,
+                       cc: &core_ffi::CustomChipCfg,
+                       left: &mut Vec<ChipData>,
+                       right: &mut Vec<ChipData>| {
         if !cc.enabled {
-            continue;
+            return;
         }
-        let (txt, warn) = custom_state.display_and_warn(ci, cc);
+        let ex = extra.custom_at(ci);
+        let (txt, warn, toggle_on) = custom_state.display_state(ci, cc, ex);
         let (cmds, wmul, glyph) = resolve_custom_icon(&cc.icon, icons, user_icons);
+        let base_tcol = opt_hex_color(&cc.color, theme.fg);
         let tcol = if warn {
             theme.warn
-        } else if !cc.color.trim().is_empty() {
-            rgb_color(parse_hex_color(&cc.color, (0x08, 0x08, 0x08)), 255)
+        } else if toggle_on
+            && let Some(e) = ex
+            && !e.active_color.is_empty()
+        {
+            opt_hex_color(&e.active_color, base_tcol)
         } else {
-            theme.fg
+            base_tcol
+        };
+        let icol = if let Some(e) = ex
+            && !e.icon_color.is_empty()
+        {
+            opt_hex_color(&e.icon_color, theme.icon_color)
+        } else if toggle_on
+            && let Some(e) = ex
+            && !e.active_color.is_empty()
+        {
+            opt_hex_color(&e.active_color, theme.icon_color)
+        } else if !cc.color.trim().is_empty() {
+            opt_hex_color(&cc.color, theme.icon_color)
+        } else {
+            theme.icon_color
+        };
+        let bg_col = ex
+            .filter(|e| !e.bg_color.is_empty())
+            .map(|e| rgb_color(parse_hex_color(&e.bg_color, (0xF0, 0xDE, 0xE4)), 215));
+        let has_click = if cc.interval_ms > 0 {
+            ex.is_some_and(|e| !e.click_cmd.is_empty())
+        } else {
+            !cc.command.trim().is_empty() || ex.is_some_and(|e| !e.click_cmd.is_empty())
         };
         let tip = if !cc.title.trim().is_empty() {
             cc.title.as_str()
@@ -774,36 +909,69 @@ fn populate_chips(
         } else {
             "Custom chip"
         };
-        left.push(make_chip(
+        let chip = make_chip(
             CUSTOM_ID_BASE + ci as i32,
             &cmds,
             &glyph,
             wmul,
-            theme.icon_color,
+            icol,
+            bg_col,
             txt,
             tcol,
-            !cc.command.trim().is_empty(),
+            has_click,
             None,
             tip,
-        ));
+        );
+        if ex.is_some_and(|e| e.side == "right") {
+            right.push(chip);
+        } else {
+            left.push(chip);
+        }
+    };
+
+    for (ci, cc) in custom_state.configs().iter().enumerate() {
+        push_custom(ci, cc, &mut left, &mut right);
     }
 
+    let metric_meta = |name: &str,
+                       default_tip: &str,
+                       default_tc: slint::Color|
+     -> (String, slint::Color, slint::Color, bool, String) {
+        let ex = extra.module(name);
+        let pref = ex.map(|e| e.label.clone()).unwrap_or_default();
+        let ic = ex
+            .map(|e| opt_hex_color(&e.icon_color, theme.icon_color))
+            .unwrap_or(theme.icon_color);
+        let tc = ex
+            .map(|e| opt_hex_color(&e.color, default_tc))
+            .unwrap_or(default_tc);
+        let click_cmd = ex.map(|e| e.click_cmd.as_str()).unwrap_or("");
+        let clickable = !click_cmd.is_empty();
+        let tip = if clickable {
+            format!("{default_tip} (click: {click_cmd})")
+        } else {
+            default_tip.to_string()
+        };
+        (pref, ic, tc, clickable, tip)
+    };
+
     if core_ffi::cfg_mod_gpu() && m.gpu >= 0.0 {
+        let (pref, ic, tc, clickable, tip) = metric_meta("gpu", "GPU usage", theme.fg);
         right.push(make_builtin_chip(
             SVG_GPU,
             SVG_GPU,
             icons,
-            theme.icon_color,
-            format!("{}%", (m.gpu + 0.5) as i32),
-            theme.fg,
-            false,
+            ic,
+            prefix_label(&pref, format!("{}%", (m.gpu + 0.5) as i32)),
+            tc,
+            clickable,
             None,
-            "GPU usage",
+            &tip,
         ));
     }
 
     if core_ffi::cfg_mod_cpu() {
-        let (txt, col) = if m.cpu >= 0.0 {
+        let (txt, base_col) = if m.cpu >= 0.0 {
             let warn_at = core_ffi::cfg_cpu_warn_at();
             let hot = warn_at > 0 && m.cpu >= warn_at as f64;
             (
@@ -813,47 +981,69 @@ fn populate_chips(
         } else {
             ("\u{2014}".to_string(), theme.fg_dim)
         };
+        let (pref, ic, tc_ovr, clickable, tip) = metric_meta("cpu", "CPU usage", base_col);
+        let col = if m.cpu >= 0.0 && base_col != theme.warn {
+            tc_ovr
+        } else {
+            base_col
+        };
         right.push(make_builtin_chip(
             SVG_CPU,
             SVG_CPU,
             icons,
-            theme.icon_color,
-            txt,
+            ic,
+            prefix_label(&pref, txt),
             col,
-            false,
+            clickable,
             None,
-            "CPU usage",
+            &tip,
         ));
     }
 
     if core_ffi::cfg_mod_temp() {
-        let (txt, col) = if m.temp_c >= 0.0 {
+        let is_f = extra
+            .module("cputemp")
+            .is_some_and(|e| e.unit.eq_ignore_ascii_case("f"));
+        let (txt, base_col) = if m.temp_c >= 0.0 {
             let warn_at = core_ffi::cfg_temp_warn_at();
             let hot = warn_at > 0 && m.temp_c >= warn_at as f64;
-            let s = if ((m.temp_c * 10.0) as i32) % 10 == 0 {
-                format!("{}\u{00B0}C", m.temp_c as i32)
+            let disp = if is_f {
+                m.temp_c * 9.0 / 5.0 + 32.0
             } else {
-                format!("{:.1}\u{00B0}C", m.temp_c)
+                m.temp_c
+            };
+            let unit = if is_f { "F" } else { "C" };
+            let s = if ((disp * 10.0) as i32) % 10 == 0 {
+                format!("{}\u{00B0}{unit}", disp as i32)
+            } else {
+                format!("{disp:.1}\u{00B0}{unit}")
             };
             (s, if hot { theme.warn } else { theme.fg })
         } else {
             ("\u{2014}".to_string(), theme.fg_dim)
         };
+        let (pref, ic, tc_ovr, clickable, tip) =
+            metric_meta("cputemp", "CPU temperature", base_col);
+        let col = if m.temp_c >= 0.0 && base_col != theme.warn {
+            tc_ovr
+        } else {
+            base_col
+        };
         right.push(make_builtin_chip(
             SVG_TEMP,
             SVG_TEMP,
             icons,
-            theme.icon_color,
-            txt,
+            ic,
+            prefix_label(&pref, txt),
             col,
-            false,
+            clickable,
             None,
-            "CPU temperature",
+            &tip,
         ));
     }
 
     if core_ffi::cfg_mod_ram() {
-        let (txt, col) = if m.ram >= 0.0 {
+        let (txt, base_col) = if m.ram >= 0.0 {
             let warn_at = core_ffi::cfg_ram_warn_at();
             let hot = warn_at > 0 && m.ram >= warn_at as f64;
             (
@@ -863,21 +1053,27 @@ fn populate_chips(
         } else {
             ("\u{2014}".to_string(), theme.fg_dim)
         };
+        let (pref, ic, tc_ovr, clickable, tip) = metric_meta("ram", "Memory usage", base_col);
+        let col = if m.ram >= 0.0 && base_col != theme.warn {
+            tc_ovr
+        } else {
+            base_col
+        };
         right.push(make_builtin_chip(
             SVG_RAM,
             SVG_RAM,
             icons,
-            theme.icon_color,
-            txt,
+            ic,
+            prefix_label(&pref, txt),
             col,
-            false,
+            clickable,
             None,
-            "Memory usage",
+            &tip,
         ));
     }
 
     if core_ffi::cfg_mod_vol() {
-        let (svg, txt, col) = if m.volume >= 0 {
+        let (svg, txt, base_col) = if m.volume >= 0 {
             let muted = m.volume == 0;
             (
                 if muted { SVG_MUTE } else { SVG_VOL },
@@ -887,21 +1083,23 @@ fn populate_chips(
         } else {
             (SVG_VOL, "\u{2014}".to_string(), theme.fg_dim)
         };
+        let (pref, ic, tc_ovr, clickable, tip) = metric_meta("volume", "Volume", base_col);
+        let col = if m.volume > 0 { tc_ovr } else { base_col };
         right.push(make_builtin_chip(
             svg,
             svg,
             icons,
-            theme.icon_color,
-            txt,
+            ic,
+            prefix_label(&pref, txt),
             col,
-            false,
+            clickable,
             None,
-            "Volume",
+            &tip,
         ));
     }
 
     if core_ffi::cfg_mod_batt() {
-        let (txt, col, batt) = if m.batt_valid != 0 {
+        let (txt, base_col, batt) = if m.batt_valid != 0 {
             let low = m.batt_pct <= 20;
             let ac = m.batt_ac != 0;
             let c = if ac {
@@ -915,32 +1113,39 @@ fn populate_chips(
         } else {
             ("AC".to_string(), theme.fg_dim, None)
         };
+        let (pref, ic, tc_ovr, clickable, tip) = metric_meta("battery", "Battery", base_col);
+        let col = if base_col == theme.fg {
+            tc_ovr
+        } else {
+            base_col
+        };
         right.push(make_builtin_chip(
             SVG_BAT,
             SVG_BAT,
             icons,
-            theme.icon_color,
-            txt,
+            ic,
+            prefix_label(&pref, txt),
             col,
-            false,
+            clickable,
             batt,
-            "Battery",
+            &tip,
         ));
     }
 
     if core_ffi::cfg_mod_clock() {
         let fmt = core_ffi::cfg_string(cfg_str::CLOCK_FORMAT);
         let txt = fmt_clock(&fmt, m.clock_now);
+        let (pref, ic, tc, clickable, tip) = metric_meta("clock", "Local time", theme.fg);
         right.push(make_builtin_chip(
             SVG_CLOCK,
             SVG_CLOCK,
             icons,
-            theme.icon_color,
-            txt,
-            theme.fg,
-            false,
+            ic,
+            prefix_label(&pref, txt),
+            tc,
+            clickable,
             None,
-            "Local time",
+            &tip,
         ));
     }
 
@@ -1021,7 +1226,7 @@ fn open_path(target: &str) {
     }
 }
 
-fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
+fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData, extra: &ExtraCfg) -> i32 {
     let tint = parse_hex_color(&core_ffi::cfg_string(cfg_str::TINT), (0xE8, 0xD8, 0xC3));
     let bar_alpha = core_ffi::cfg_bg_alpha();
     let fg = parse_hex_color(&core_ffi::cfg_string(cfg_str::FG), (0x08, 0x08, 0x08));
@@ -1031,7 +1236,15 @@ fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
         (0xD4, 0x93, 0xAA),
     );
     let pink = parse_hex_color(&core_ffi::cfg_string(cfg_str::PINK), (0xF0, 0xDE, 0xE4));
-    let menu_rgb = format::menu_bg_color(tint, bar_alpha);
+    let default_menu_rgb = format::menu_bg_color(tint, bar_alpha);
+    let menu_rgb = if extra.menu_tint.is_empty() {
+        default_menu_rgb
+    } else {
+        parse_hex_color(&extra.menu_tint, default_menu_rgb)
+    };
+    let menu_alpha = extra.menu_alpha; // default 210 (~82% opaque: slightly see-through)
+    let border_alpha = menu_alpha.saturating_add(15).min(245);
+    let hover_alpha = menu_alpha.saturating_add(20).min(250);
     let hover_rgb = blend_rgb(menu_rgb, pink, 90);
     let border_rgb = blend_rgb(div, (255, 255, 255), 50);
     let start_checked = autostart_enabled().unwrap_or(false);
@@ -1041,15 +1254,15 @@ fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
         return MENU_NONE;
     };
     let _ = menu_win.show();
-    menu_win.set_bg(rgb_color(menu_rgb, 255));
-    menu_win.set_border(rgb_color(border_rgb, 255));
+    menu_win.set_bg(rgb_color(menu_rgb, menu_alpha));
+    menu_win.set_border(rgb_color(border_rgb, border_alpha));
     menu_win.set_fg(rgb_color(fg, 255));
-    menu_win.set_divider(rgb_color(div, 180));
+    menu_win.set_divider(rgb_color(div, 160));
     menu_win.set_accent(rgb_color(acc, 255));
-    menu_win.set_hover_bg(rgb_color(hover_rgb, 255));
+    menu_win.set_hover_bg(rgb_color(hover_rgb, hover_alpha));
     menu_win.set_font_family(theme.font_family.clone());
-    menu_win.set_font_size(9.0);
-    menu_win.set_radius(8.0);
+    menu_win.set_font_size(extra.menu_font_size);
+    menu_win.set_radius(extra.menu_radius);
 
     let rows: Vec<MenuRowData> = MENU_ITEMS
         .iter()
@@ -1062,10 +1275,44 @@ fn open_menu(host: &Host, at_x: i32, at_y: i32, theme: &ThemeData) -> i32 {
         .collect();
     menu_win.set_rows(ModelRc::new(VecModel::from(rows)));
 
-    host.run_popup_menu(at_x, at_y, 158.0, 8.0, &menu_win, &sw)
+    host.run_popup_menu(at_x, at_y, 158.0, extra.menu_radius as f64, &menu_win, &sw)
 }
 
-fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
+fn open_config_in_editor(cfg_path: &str) {
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(ed) = env::var("EDITOR")
+            && !ed.is_empty()
+        {
+            spawn_detached(&ed, Some(cfg_path));
+            return;
+        }
+    }
+    open_path(cfg_path);
+}
+
+fn handle_simple_menu_choice(
+    choice: i32,
+    cfg_path: &str,
+    pending_board_toggle: &mut i32,
+    swallow_release: &mut bool,
+) {
+    match choice {
+        MENU_DISMISSED_BY_PRESS => *swallow_release = true,
+        MENU_TOKEN_DASH => *pending_board_toggle = 1,
+        MENU_SUBS_DASH => *pending_board_toggle = 2,
+        MENU_AUTO_START => autostart_toggle(),
+        MENU_EDIT => open_config_in_editor(cfg_path),
+        MENU_OPEN_DIR => open_path(&config_dir_of(cfg_path)),
+        MENU_UPDATES => {
+            open_path("https://github.com/mnsky-tyan/chocobar/releases/latest");
+        }
+        MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
+        _ => {}
+    }
+}
+
+fn open_token_board(host: &Host, last_scan_epoch: i64, extra: &ExtraCfg) -> ActiveBoard {
     let sw = platform::prepare_next_window();
     let win = TokenDashWindow::new().expect("create TokenDashWindow");
     win.show().expect("show TokenDashWindow");
@@ -1116,10 +1363,11 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
                             "{} · {}",
                             cell.date_label, cell.total_label
                         )));
-                        // Main layout: padT(12) + titlebar(33) + gap(11) + stats(62) + gap(11) + gridY(44).
-                        let tx = 18.0 + 38.0 + cell.col as f32 * 19.0 - 63.0;
+                        // Main layout: padL(16) + gridX(36) + col*pitch(17);
+                        // padT(10) + titlebar(31) + gap(8) + stats(54) + gap(8) + gridY(38) + row*pitch(17).
+                        let tx = 16.0 + 36.0 + cell.col as f32 * 17.0 - 63.0;
                         let ty =
-                            12.0 + 33.0 + 11.0 + 62.0 + 11.0 + 44.0 + cell.row as f32 * 19.0 - 26.0;
+                            10.0 + 31.0 + 8.0 + 54.0 + 8.0 + 38.0 + cell.row as f32 * 17.0 - 26.0;
                         w.set_tooltip_x(tx);
                         w.set_tooltip_y(ty);
                     } else {
@@ -1133,7 +1381,7 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
     }
 
     let shown_ver = core_ffi::tok_data_version();
-    boards::populate_token_dash(&win, -1, last_scan_epoch, false);
+    boards::populate_token_dash(&win, -1, last_scan_epoch, false, extra);
 
     let mut handle = host.open_board(
         "Token Usage",
@@ -1162,7 +1410,7 @@ fn open_token_board(host: &Host, last_scan_epoch: i64) -> ActiveBoard {
     }
 }
 
-fn open_subs_board(host: &Host) -> ActiveBoard {
+fn open_subs_board(host: &Host, extra: &ExtraCfg) -> ActiveBoard {
     let sw = platform::prepare_next_window();
     let win = SubsBoardWindow::new().expect("create SubsBoardWindow");
     win.show().expect("show SubsBoardWindow");
@@ -1179,7 +1427,7 @@ fn open_subs_board(host: &Host) -> ActiveBoard {
     }
 
     let shown_epoch = core_ffi::subs_fetched_epoch_ms();
-    boards::populate_subs_board(&win, false);
+    boards::populate_subs_board(&win, false, extra);
 
     let mut handle = host.open_board(
         "Subscriptions",
@@ -1208,7 +1456,13 @@ fn open_subs_board(host: &Host) -> ActiveBoard {
     }
 }
 
-fn toggle_board(active: &mut Option<ActiveBoard>, kind: i32, host: &Host, last_scan_epoch: i64) {
+fn toggle_board(
+    active: &mut Option<ActiveBoard>,
+    kind: i32,
+    host: &Host,
+    last_scan_epoch: i64,
+    extra: &ExtraCfg,
+) {
     if let Some(cur) = active.take() {
         let same = cur.kind() == kind;
         host.close_board(match cur {
@@ -1219,15 +1473,16 @@ fn toggle_board(active: &mut Option<ActiveBoard>, kind: i32, host: &Host, last_s
         }
     }
     *active = Some(if kind == 2 {
-        open_subs_board(host)
+        open_subs_board(host, extra)
     } else {
-        open_token_board(host, last_scan_epoch)
+        open_token_board(host, last_scan_epoch, extra)
     });
 }
 
-fn reload_config(cfg_path: &str, geom: &mut GeomTracker) -> Option<FileId> {
+fn reload_config(cfg_path: &str, geom: &mut GeomTracker) -> (Option<FileId>, ExtraCfg) {
     let before = file_id(cfg_path);
     core_ffi::load_config(cfg_path);
+    let extra = ExtraCfg::load(cfg_path);
     core_ffi::subs_set_rotate_sec(core_ffi::cfg_subs_rotate_sec());
     #[cfg(target_os = "linux")]
     {
@@ -1237,7 +1492,7 @@ fn reload_config(cfg_path: &str, geom: &mut GeomTracker) -> Option<FileId> {
     }
     geom.invalidate_if_filter_mismatch();
     let after = file_id(cfg_path);
-    if before == after { after } else { before }
+    (if before == after { after } else { before }, extra)
 }
 
 fn main() {
@@ -1302,9 +1557,10 @@ fn main() {
         }
     };
 
+    ensure_default_config(&cfg_path);
     core_ffi::init_core();
     let mut geom = GeomTracker::new();
-    let mut cfg_id = reload_config(&cfg_path, &mut geom);
+    let (mut cfg_id, mut extra) = reload_config(&cfg_path, &mut geom);
     core_ffi::subs_start();
     if core_ffi::cfg_check_updates() {
         core_ffi::upd_start();
@@ -1412,7 +1668,7 @@ fn main() {
         &mut tok_ready,
         &mut tok_today,
     );
-    let mut theme = build_theme();
+    let mut theme = build_theme(&extra);
     bar.set_theme(theme.clone());
     populate_chips(
         &bar,
@@ -1420,6 +1676,7 @@ fn main() {
         &user_icons,
         &custom_state,
         &theme,
+        &extra,
         &metrics,
         tok_ready,
         tok_today,
@@ -1457,7 +1714,13 @@ fn main() {
 
     let mut active_board: Option<ActiveBoard> = None;
     if startup_board == 1 || startup_board == 2 {
-        toggle_board(&mut active_board, startup_board, &host, last_scan_epoch);
+        toggle_board(
+            &mut active_board,
+            startup_board,
+            &host,
+            last_scan_epoch,
+            &extra,
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -1670,17 +1933,21 @@ fn main() {
                             } else if hit == SVG_GAUGE {
                                 pending_board_toggle = 2;
                             } else if hit >= CUSTOM_ID_BASE {
-                                custom_state.click((hit - CUSTOM_ID_BASE) as usize);
+                                let ci = (hit - CUSTOM_ID_BASE) as usize;
+                                custom_state.click(ci, extra.custom_at(ci));
                                 populate_chips(
                                     &bar,
                                     &icons,
                                     &user_icons,
                                     &custom_state,
                                     &theme,
+                                    &extra,
                                     &metrics,
                                     tok_ready,
                                     tok_today,
                                 );
+                            } else if let Some(cmd) = builtin_click_cmd(&extra, hit) {
+                                custom::exec_shell_detached(cmd);
                             }
                             need_bar_paint = true;
                         }
@@ -1696,39 +1963,57 @@ fn main() {
                             host.hide_tooltip();
                             shown_tip_id = -1;
                             shown_tip_text.clear();
-                            let choice = open_menu(&host, x_root, y_root, &theme);
-                            match choice {
-                                MENU_TOKEN_DASH => pending_board_toggle = 1,
-                                MENU_SUBS_DASH => pending_board_toggle = 2,
-                                MENU_AUTO_START => autostart_toggle(),
-                                MENU_EDIT => open_path(&cfg_path),
-                                MENU_OPEN_DIR => open_path(&config_dir_of(&cfg_path)),
-                                MENU_UPDATES => {
-                                    open_path(
-                                        "https://github.com/mnsky-tyan/chocobar/releases/latest",
-                                    );
-                                }
-                                MENU_RELOAD => {
-                                    cfg_id = reload_config(&cfg_path, &mut geom);
-                                    user_icons = core_ffi::user_icons();
-                                    custom_state.reload();
-                                    theme = build_theme();
-                                    bar.set_theme(theme.clone());
-                                    populate_chips(
-                                        &bar,
-                                        &icons,
-                                        &user_icons,
-                                        &custom_state,
-                                        &theme,
-                                        &metrics,
-                                        tok_ready,
-                                        tok_today,
-                                    );
-                                    apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
+                            let choice = open_menu(&host, x_root, y_root, &theme, &extra);
+                            if choice == MENU_RELOAD {
+                                let (nid, next_ex) = reload_config(&cfg_path, &mut geom);
+                                cfg_id = nid;
+                                extra = next_ex;
+                                user_icons = core_ffi::user_icons();
+                                custom_state.reload();
+                                theme = build_theme(&extra);
+                                bar.set_theme(theme.clone());
+                                populate_chips(
+                                    &bar,
+                                    &icons,
+                                    &user_icons,
+                                    &custom_state,
+                                    &theme,
+                                    &extra,
+                                    &metrics,
+                                    tok_ready,
+                                    tok_today,
+                                );
+                                apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
+                                if let Some(b) = active_board.as_mut() {
+                                    match b {
+                                        ActiveBoard::Token {
+                                            win,
+                                            selected_day,
+                                            dirty_data,
+                                            ..
+                                        } => {
+                                            boards::populate_token_dash(
+                                                win,
+                                                selected_day.get(),
+                                                last_scan_epoch,
+                                                false,
+                                                &extra,
+                                            );
+                                            dirty_data.set(true);
+                                        }
+                                        ActiveBoard::Subs { win, .. } => {
+                                            boards::populate_subs_board(win, false, &extra);
+                                        }
+                                    }
                                     need_board_paint = true;
                                 }
-                                MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
-                                _ => {}
+                            } else {
+                                handle_simple_menu_choice(
+                                    choice,
+                                    &cfg_path,
+                                    &mut pending_board_toggle,
+                                    &mut swallow_release,
+                                );
                             }
                             need_bar_paint = true;
                         }
@@ -1746,53 +2031,57 @@ fn main() {
                             host.hide_tooltip();
                             shown_tip_id = -1;
                             shown_tip_text.clear();
-                            let choice = open_menu(&host, x_root, y_root, &theme);
-                            match choice {
-                                MENU_DISMISSED_BY_PRESS => swallow_release = true,
-                                MENU_TOKEN_DASH => pending_board_toggle = 1,
-                                MENU_SUBS_DASH => pending_board_toggle = 2,
-                                MENU_AUTO_START => autostart_toggle(),
-                                MENU_EDIT => {
-                                    #[cfg(not(target_os = "windows"))]
-                                    {
-                                        if let Ok(ed) = env::var("EDITOR")
-                                            && !ed.is_empty()
-                                        {
-                                            spawn_detached(&ed, Some(&cfg_path));
-                                        } else {
-                                            open_path(&cfg_path);
+                            let choice = open_menu(&host, x_root, y_root, &theme, &extra);
+                            if choice == MENU_RELOAD {
+                                let (nid, next_ex) = reload_config(&cfg_path, &mut geom);
+                                cfg_id = nid;
+                                extra = next_ex;
+                                user_icons = core_ffi::user_icons();
+                                custom_state.reload();
+                                theme = build_theme(&extra);
+                                bar.set_theme(theme.clone());
+                                populate_chips(
+                                    &bar,
+                                    &icons,
+                                    &user_icons,
+                                    &custom_state,
+                                    &theme,
+                                    &extra,
+                                    &metrics,
+                                    tok_ready,
+                                    tok_today,
+                                );
+                                apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
+                                if let Some(b) = active_board.as_mut() {
+                                    match b {
+                                        ActiveBoard::Token {
+                                            win,
+                                            selected_day,
+                                            dirty_data,
+                                            ..
+                                        } => {
+                                            boards::populate_token_dash(
+                                                win,
+                                                selected_day.get(),
+                                                last_scan_epoch,
+                                                false,
+                                                &extra,
+                                            );
+                                            dirty_data.set(true);
+                                        }
+                                        ActiveBoard::Subs { win, .. } => {
+                                            boards::populate_subs_board(win, false, &extra);
                                         }
                                     }
-                                    #[cfg(target_os = "windows")]
-                                    open_path(&cfg_path);
-                                }
-                                MENU_OPEN_DIR => open_path(&config_dir_of(&cfg_path)),
-                                MENU_UPDATES => {
-                                    open_path(
-                                        "https://github.com/mnsky-tyan/chocobar/releases/latest",
-                                    );
-                                }
-                                MENU_RELOAD => {
-                                    cfg_id = reload_config(&cfg_path, &mut geom);
-                                    user_icons = core_ffi::user_icons();
-                                    custom_state.reload();
-                                    theme = build_theme();
-                                    bar.set_theme(theme.clone());
-                                    populate_chips(
-                                        &bar,
-                                        &icons,
-                                        &user_icons,
-                                        &custom_state,
-                                        &theme,
-                                        &metrics,
-                                        tok_ready,
-                                        tok_today,
-                                    );
-                                    apply_bar_geometry(&mut host, &bar, &geom, Instant::now());
                                     need_board_paint = true;
                                 }
-                                MENU_QUIT => QUIT.store(true, Ordering::Relaxed),
-                                _ => {}
+                            } else {
+                                handle_simple_menu_choice(
+                                    choice,
+                                    &cfg_path,
+                                    &mut pending_board_toggle,
+                                    &mut swallow_release,
+                                );
                             }
                             need_bar_paint = true;
                         }
@@ -1837,6 +2126,7 @@ fn main() {
                             selected_day.get(),
                             last_scan_epoch,
                             false,
+                            &extra,
                         );
                         // Force one layout/render pass before reading content-height so growing back
                         // from a sparse scoped day to all days never reads the stale slim height.
@@ -1880,7 +2170,7 @@ fn main() {
                     };
                     if cur_ep != *shown_epoch || (!still_busy && win.get_busy()) {
                         *shown_epoch = cur_ep;
-                        boards::populate_subs_board(win, still_busy);
+                        boards::populate_subs_board(win, still_busy, &extra);
                         host.board_present_slint(handle, sw);
                         let fit_h = win.get_content_height().max(220.0) as f64;
                         let prev_h = handle.h;
@@ -1903,6 +2193,7 @@ fn main() {
                 pending_board_toggle,
                 &host,
                 last_scan_epoch,
+                &extra,
             );
             need_board_paint = false;
         }
@@ -1916,11 +2207,36 @@ fn main() {
                 last_cfg_check = now;
                 let cur = file_id(&cfg_path);
                 if cur.is_some() && cur != cfg_id {
-                    cfg_id = reload_config(&cfg_path, &mut geom);
+                    let (nid, next_ex) = reload_config(&cfg_path, &mut geom);
+                    cfg_id = nid;
+                    extra = next_ex;
                     user_icons = core_ffi::user_icons();
                     custom_state.reload();
-                    theme = build_theme();
+                    theme = build_theme(&extra);
                     bar.set_theme(theme.clone());
+                    if let Some(b) = active_board.as_mut() {
+                        match b {
+                            ActiveBoard::Token {
+                                win,
+                                selected_day,
+                                dirty_data,
+                                ..
+                            } => {
+                                boards::populate_token_dash(
+                                    win,
+                                    selected_day.get(),
+                                    last_scan_epoch,
+                                    false,
+                                    &extra,
+                                );
+                                dirty_data.set(true);
+                            }
+                            ActiveBoard::Subs { win, .. } => {
+                                boards::populate_subs_board(win, false, &extra);
+                            }
+                        }
+                        need_board_paint = true;
+                    }
                 }
             }
             metrics = core_ffi::metrics_poll();
@@ -1938,6 +2254,7 @@ fn main() {
                 &user_icons,
                 &custom_state,
                 &theme,
+                &extra,
                 &metrics,
                 tok_ready,
                 tok_today,

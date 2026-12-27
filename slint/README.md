@@ -1,7 +1,7 @@
 # Chocobar Slint Unified UI (`feat/slint-poc`)
 
 Single Rust + Slint frontend (software renderer) over the unchanged shared Chocobar C core, verified across **Linux (X11)**, **Windows (Win32 MSVC + MinGW GNU)**, and **macOS (AppKit `NSPanel`, macOS 26.7.3 Aqua)**.
-Lives alongside `native/`, `linux/`, and `macos/` without modifying them or replacing the live `v1.6.10` runtime.
+Lives alongside `native/`, `linux/`, and `macos/` without modifying them. Pre-releases `v1.7.0-slint.1` through `v1.7.0-slint.8` ship side by side while `v1.6.10` remains `releases/latest` until promoted.
 
 ## Architecture
 
@@ -9,9 +9,9 @@ Lives alongside `native/`, `linux/`, and `macos/` without modifying them or repl
 - **Shared C core (compiled in `build.rs` via `cc`, `PARTS` drift-guarded against `native/build.sh`):**
   - POSIX (Linux / macOS): `chocobar.c`, `p_utils.c`, `p_svg.c`, `p_subs.c`, `p_tokens.c`, `p_agg.c` + `macos/src/adapter.m` (uses system `libcurl`).
   - Windows: adds `native/src/p_metrics.c` (real Win32 CPU/GPU/RAM/temp/vol/battery/pet), normalizes CRLF on checkout, and guards off the three `#ifdef CHOCOBAR_PORTABLE` libcurl blocks in `p_subs.c` so `WINHTTP.dll` is used directly (zero libcurl dependency).
-- **Shared Rust logic (`src/`):** `main.rs`, `core_ffi.rs`, `boards.rs`, `format.rs`, `custom.rs` (custom `modules.custom[]` background poller, `$v` formatter, warn bands, toggles, `theme.icons[]` SVG + `U+XXXX` glyphs), shortcut chip, unified Slint tooltip window, opt-in `general.checkUpdates` probe via `p_subs.c`, `Comic Neue` SIL-OFL-1.1 fallback font when `Segoe Print` is missing.
+- **Shared Rust logic (`src/`):** `main.rs`, `core_ffi.rs`, `boards.rs`, `format.rs`, `extra_cfg.rs` (zero-dependency JSONC reader for `bar.backdrop`, `bar.spacing`, `bar.paddingX`, `bar.borderColor`, `bar.borderOpacity`, `menu.*`, `dashboard.fontFamily`/`modelRows`, built-in `label`/`color`/`iconColor`/`clickCommand`/`unit`, and custom `side`/`iconColor`/`bgColor`/`activeColor`/`activeLabel`/`offLabel`/`clickCommand`), `custom.rs` (`modules.custom[]` background poller with 5 s timeout, first-line trim, `$v` formatter, warn bands, identity-preserving toggles, `theme.icons[]` SVG + `U+XXXX` glyphs), shortcut chip, first-run `config.example.json` writer, unified Slint tooltip window, opt-in `general.checkUpdates` probe via `p_subs.c`, `Comic Neue` SIL-OFL-1.1 fallback font when `Segoe Print` is missing.
 - **Thin per-OS hosts (`src/platform/`):**
-  - **Linux (`linux_x11.rs`):** 32-bit ARGB managed window (`BELOW`, `SKIP_TASKBAR`, `SKIP_PAGER`, `STICKY`, `_MOTIF_WM_HINTS` undecorated, `InputHint=False`, `_NET_WM_USER_TIME=0`, no blur hint, `ShapeInput` click-through corners), `WM_CLASS` hints (`chocobar`, `chocobar-menu`, `chocobar-tip`, `chocobar-dash`, `chocobar-subs`), `systemd --user` autostart toggle, KWin geometry D-Bus follower.
+  - **Linux (`linux_x11.rs`):** 32-bit ARGB managed window (`BELOW`, `SKIP_TASKBAR`, `SKIP_PAGER`, `STICKY`, `_MOTIF_WM_HINTS` undecorated, `InputHint=False`, `_NET_WM_USER_TIME=0`, no blur hint on bar, rounded `_KDE_NET_WM_BLUR_BEHIND_REGION` on popup menu only, `ShapeInput` click-through corners), `_NET_WM_MOVERESIZE` border-crossing board drag with `ConfigureNotify` sync, `WM_CLASS` hints (`chocobar`, `chocobar-menu`, `chocobar-tip`, `chocobar-dash`, `chocobar-subs`), `systemd --user` autostart toggle, KWin geometry D-Bus follower.
   - **Windows (`windows_win32.rs`):** zero-extra-crate `extern "system"` host with `WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + `UpdateLayeredWindow` (top-down 32-bpp premultiplied BGRA DIB), `EnumWindows` terminal following, `TrackMouseEvent` (`TME_LEAVE`), `WM_CAPTURECHANGED` drag guard, `WM_RBUTTONUP` popup menu, `Shell_NotifyIconW` tray icon, HKCU `Run` autostart + self-heal, `windows_subsystem = "windows"` with safe `AttachConsole` (only when `STD_OUTPUT_HANDLE` is invalid so piped stdout works cleanly).
   - **macOS (`macos_cocoa.rs` + `macos_host.m` + `macos_metrics.m`):** ARC-compiled Objective-C bridge for non-activating `NSPanel` (`NSStatusWindowLevel`, `CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`, `NSApplicationActivationPolicyAccessory`), `CGImage` premultiplied BGRA layer upload, `CGWindowListCopyWindowInfo` frontmost-window tracking, native metrics (`host_statistics` CPU/RAM, `IOKit` battery, `CoreAudio` volume; temp/GPU report `-1.0` honestly).
 
@@ -30,7 +30,7 @@ Lives alongside `native/`, `linux/`, and `macos/` without modifying them or repl
 
 - `macos-26` (ARM64) hit GitHub Actions capacity queue timeouts during testing; CI uses `macos-26-intel` (x86_64 macOS 26 Tahoe) for responsive runs.
 - Real Windows hardware testing (Acrylic behind strip, Windows Terminal multi-monitor DPI tracking, tray click, HKCU Run autostart) and native macOS interactive verification (right-click menu, terminal-following, tooltips) remain unverified outside Wine/CI snapshots.
-- `feat/slint-poc` has not been merged into `main`, and the installed `v1.6.10` runtime has not been replaced.
+- `feat/slint-poc` has not been merged into `main` yet (promote once real Windows hardware testing is complete).
 
 ## Build and test
 

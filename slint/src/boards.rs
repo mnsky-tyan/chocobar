@@ -1,6 +1,7 @@
 use slint::{Color, ModelRc, SharedString, VecModel};
 
 use crate::core_ffi::{self, SVG_DIAMOND, SVG_GAUGE, cfg_str};
+use crate::extra_cfg::ExtraCfg;
 use crate::format::{
     MONTH_NAMES, app_dot_color, blend_rgb, donut_arc_commands, fmt_hms, fmt_hms_local_ms,
     fmt_reset_countdown, fmt_tokens, key_color, local_date_for_days_back, parse_hex_color,
@@ -138,8 +139,14 @@ pub fn populate_token_dash(
     selected_days_back: i32,
     last_scan_epoch: i64,
     busy: bool,
+    extra: &ExtraCfg,
 ) {
     let pal = load_palette();
+    let eff_font = if !extra.dash_font_family.is_empty() {
+        resolve_font_family(&extra.dash_font_family)
+    } else {
+        pal.font_family.clone()
+    };
     let (diamond_cmd, _) = core_ffi::svg_icon_commands(SVG_DIAMOND);
 
     dash.set_bg(rgb_color(pal.bg, 255));
@@ -154,7 +161,7 @@ pub fn populate_token_dash(
     dash.set_pink_deep(rgb_color(pal.pink_deep, 255));
     dash.set_icon_color(rgb_color(pal.icon, 255));
     dash.set_icon_commands(SharedString::from(diamond_cmd));
-    dash.set_font_family(SharedString::from(pal.font_family));
+    dash.set_font_family(SharedString::from(eff_font));
     dash.set_busy(busy);
 
     let ramp_colors: Vec<Color> = pal.ramp.iter().map(|&c| rgb_color(c, 255)).collect();
@@ -356,7 +363,9 @@ pub fn populate_token_dash(
             reqs,
         });
     }
-    let mdl_cap = core_ffi::tok_model_row_cap() as usize;
+    let mdl_cap = extra
+        .dash_model_rows
+        .unwrap_or_else(|| core_ffi::tok_model_row_cap() as usize);
     let (model_rows, overflow, mdl_cr, mdl_cw) = to_table_rows(models, Some(mdl_cap));
     dash.set_model_cache_r(mdl_cr);
     dash.set_model_cache_w(mdl_cw);
@@ -373,8 +382,13 @@ pub fn populate_token_dash(
     });
 }
 
-pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
+pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool, extra: &ExtraCfg) {
     let pal = load_palette();
+    let eff_font = if !extra.dash_font_family.is_empty() {
+        resolve_font_family(&extra.dash_font_family)
+    } else {
+        pal.font_family.clone()
+    };
     let (gauge_cmd, _) = core_ffi::svg_icon_commands(SVG_GAUGE);
 
     subs.set_bg(rgb_color(pal.bg, 255));
@@ -390,7 +404,7 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
     subs.set_icon_color(rgb_color(pal.icon, 255));
     subs.set_icon_commands(SharedString::from(gauge_cmd));
     // Measured font ink-center shifts: (box_center - ink_center) / em
-    let lower_ff = pal.font_family.to_ascii_lowercase();
+    let lower_ff = eff_font.to_ascii_lowercase();
     let (digit_shift, left_shift) = if lower_ff.contains("segoe print") {
         (-0.045_f32, 0.030_f32)
     } else if lower_ff.contains("comic relief") {
@@ -398,7 +412,7 @@ pub fn populate_subs_board(subs: &SubsBoardWindow, busy: bool) {
     } else {
         (0.010_f32, 0.015_f32)
     };
-    subs.set_font_family(SharedString::from(pal.font_family));
+    subs.set_font_family(SharedString::from(eff_font));
     subs.set_digit_y_shift(digit_shift);
     subs.set_left_y_shift(left_shift);
     subs.set_busy(busy);

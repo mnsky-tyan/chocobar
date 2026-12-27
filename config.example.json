@@ -3,12 +3,21 @@
     "height": 30,
     "gap": 12,
     "follow": true,
+    "align": 1,
     "fontSize": 10,
     "fontFamily": "Segoe Print",
     "backgroundTint": "#E8D8C3",
     "backgroundAlpha": 120,
     "backdrop": "acrylic",
-    "radius": 8
+    "radius": 8,
+    "spacing": 14,
+    "paddingX": 16,
+    "borderOpacity": 55
+  },
+  "menu": {
+    "alpha": 210,
+    "radius": 8,
+    "fontSize": 9
   },
   "theme": {
     "fg": "#080808",
@@ -28,11 +37,19 @@
       "#EFB7C7",
       "#E28FB0",
       "#C95E8F"
+    ],
+    "icons": [
+      {
+        "name": "moon",
+        "d": "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+        "w": 2.2
+      }
     ]
   },
   "dashboard": {
     "width": 900,
-    "height": 560
+    "height": 560,
+    "modelRows": 13
   },
   "tokens": {
     "enabled": false,
@@ -62,14 +79,30 @@
   "modules": {
     "gpu": { "enabled": true },
     "cpu": { "enabled": true, "warnAt": 85 },
-    "cputemp": { "enabled": true, "warnAt": 85 },
+    "cputemp": { "enabled": true, "warnAt": 85, "unit": "C" },
     "ram": { "enabled": true, "warnAt": 90 },
     "volume": { "enabled": true },
     "battery": { "enabled": true },
     "clock": { "enabled": true, "format": "{MMM} {dd} ({Wkk}) {HH}:{mm}" },
     "shortcut": { "enabled": false, "label": "", "command": "" },
     "pet": { "enabled": false, "label": "", "exePath": "" },
-    "custom": []
+    "custom": [
+      {
+        "enabled": false,
+        "side": "left",
+        "icon": "moon",
+        "label": "Focus",
+        "activeLabel": "Focus on",
+        "offLabel": "Focus off",
+        "color": "#5a5245",
+        "iconColor": "#D493AA",
+        "activeColor": "#006400",
+        "bgColor": "#F0DEE4",
+        "title": "Toggle focus mode",
+        "toggle": true,
+        "command": "echo focus"
+      }
+    ]
   },
   "subs": {
     "enabled": false,
@@ -86,6 +119,10 @@
         "authPath": "~/.codex/auth.json"
       }
     ]
+  },
+  "terminal": {
+    "className": "",
+    "title": ""
   },
   "general": {
     "showTray": false,
