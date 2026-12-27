@@ -7,9 +7,9 @@
 #ifndef CB_VERSION_H
 #define CB_VERSION_H
 
-#define CB_VER_MAJOR 1
-#define CB_VER_MINOR 6
-#define CB_VER_PATCH 10
-#define CB_VER_STR   "1.6.10"
+#define CB_VER_MAJOR 2
+#define CB_VER_MINOR 0
+#define CB_VER_PATCH 0
+#define CB_VER_STR   "2.0.0"
 
 #endif

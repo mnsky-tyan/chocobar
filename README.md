@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-D493AA.svg)](LICENSE)
 [![Built with Slint](https://img.shields.io/badge/UI-Rust_%2B_Slint-F0DEE4.svg)](https://slint.rs)
 [![Platforms](https://img.shields.io/badge/platforms-Windows_%7C_Linux_%7C_macOS-E8D8C3.svg)](#install-and-run)
-[![Pre-release](https://img.shields.io/badge/preview-v1.7.0--slint.8-D493AA.svg)](https://github.com/mnsky-tyan/chocobar/releases/tag/v1.7.0-slint.8)
+[![Latest Release](https://img.shields.io/github/v/release/mnsky-tyan/chocobar?color=D493AA&label=release)](https://github.com/mnsky-tyan/chocobar/releases/latest)
 
 Chocobar is a lightweight floating status bar that sits above your terminal window. It shows live system readouts (GPU, CPU, temperature, memory, volume, battery, clock), tracks local AI coding token usage with a 26-week heatmap dashboard, and watches subscription quotas before you hit a cap.
 
@@ -91,22 +91,20 @@ Example bar with custom pills, icons, label prefixes, and right-side actions (`m
 
 ## Install and Run
 
-Chocobar ships two tracks side by side while the unified UI completes field testing:
+Chocobar ships the unified **Rust + Slint UI** (`slint/`) across **Linux (X11)**, **Windows (Win32 MSVC)**, and **macOS (AppKit `NSPanel`)** over the shared C core as `releases/latest` (starting with `v2.0.0`). First run automatically writes [config.example.json](config.example.json) to `~/.wizbar/config.json` if none exists.
 
-1. **Unified Rust + Slint UI** (`v1.7.0-slint.*` pre-releases, `slint/`): one shared UI across **Linux (X11)**, **Windows (Win32 MSVC)**, and **macOS (AppKit `NSPanel`)** over the unchanged C core. First run automatically writes [config.example.json](config.example.json) to `~/.wizbar/config.json` if none exists.
-2. **Legacy native C builds** (`v1.6.10`, `releases/latest`): standalone Win32 `chocobar.exe` (`native/`) and Linux X11/Cairo `chocobar-linux` (`linux/`).
+Legacy standalone C builds remain archived under [v1.6.10](https://github.com/mnsky-tyan/chocobar/releases/tag/v1.6.10) (`native/` and `linux/`).
 
-Download binaries from [GitHub Releases](https://github.com/mnsky-tyan/chocobar/releases). No installer or admin rights are required.
+Download binaries from [GitHub Releases (`Latest`)](https://github.com/mnsky-tyan/chocobar/releases/latest). No installer or admin rights are required.
 
-### Linux (Unified Slint pre-release)
+### Linux
 
 ```sh
-# Replace v1.7.0-slint.8 with the newest v1.7.0-slint.* tag if newer
-gh release download v1.7.0-slint.8 --pattern chocobar-linux-slint
+gh release download --repo mnsky-tyan/chocobar --pattern chocobar-linux
 sudo apt install libx11-6 libxrender1 libxfixes3 libxcursor1 \
                  libdbus-1-3 libfontconfig1 libcurl4t64
 mkdir -p ~/.local/bin
-install -m 0755 chocobar-linux-slint ~/.local/bin/chocobar-linux
+install -m 0755 chocobar-linux ~/.local/bin/chocobar-linux
 # Optional: enable the Intel i915 GPU chip via perf counters capability only:
 sudo setcap cap_perfmon+ep ~/.local/bin/chocobar-linux
 # Optional: install the systemd user unit so "Start on login" toggles it:
@@ -117,11 +115,11 @@ systemctl --user enable --now chocobar.service
 
 ### Windows
 
-Download `chocobar-windows-slint.exe` (unified pre-release) or `chocobar.exe` (latest `v1.6.10`) and launch it. Your config lives at `%USERPROFILE%\.wizbar\config.json` and survives upgrades.
+Download `chocobar-windows.exe` from [releases/latest](https://github.com/mnsky-tyan/chocobar/releases/latest) and launch it. Your config lives at `%USERPROFILE%\.wizbar\config.json` and survives upgrades. (CI-built with MSVC and smoke-tested under Wine; report any native multi-monitor DPI or Acrylic quirks in Issues.)
 
 ### macOS
 
-Download and unzip `Chocobar-macos-slint.zip` (macOS 13+, built and screenshot-verified on `macos-26-intel` Aqua) and run `Chocobar.app`.
+Download and unzip `Chocobar-macos.zip` from [releases/latest](https://github.com/mnsky-tyan/chocobar/releases/latest) (macOS 13+, built and Aqua screenshot-verified on `macos-26-intel`) and run `Chocobar.app`.
 
 ### CLI flags
 

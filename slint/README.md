@@ -1,7 +1,7 @@
 # Chocobar Slint Unified UI
 
 Single Rust + Slint frontend (software renderer) over the unchanged shared Chocobar C core, verified across **Linux (X11)**, **Windows (Win32 MSVC + MinGW GNU)**, and **macOS (AppKit `NSPanel`, macOS 26.7.3 Aqua)**.
-Lives alongside `native/`, `linux/`, and `macos/` without modifying them. Pre-releases `v1.7.0-slint.1` through `v1.7.0-slint.8` ship side by side while `v1.6.10` remains `releases/latest` until promoted.
+Lives alongside `native/`, `linux/`, and `macos/` without modifying them. Promoted to `v2.0.0` as GitHub `releases/latest` (legacy C builds remain archived at `v1.6.10`).
 
 ## Architecture
 
@@ -30,7 +30,7 @@ Lives alongside `native/`, `linux/`, and `macos/` without modifying them. Pre-re
 
 - `macos-26` (ARM64) hit GitHub Actions capacity queue timeouts during testing; CI uses `macos-26-intel` (x86_64 macOS 26 Tahoe) for responsive runs.
 - Real Windows hardware testing (Acrylic behind strip, Windows Terminal multi-monitor DPI tracking, tray click, HKCU Run autostart) and native macOS interactive verification (right-click menu, terminal-following, tooltips) remain unverified outside Wine/CI snapshots.
-- Merged into `main` while `v1.6.10` remains `releases/latest` until real Windows hardware testing is complete.
+- Merged into `main` and promoted via `release.yml` as `v2.0.0` (`releases/latest`).
 
 ## Build and test
 
