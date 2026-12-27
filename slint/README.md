@@ -1,4 +1,4 @@
-# Chocobar Slint Unified UI (`feat/slint-poc`)
+# Chocobar Slint Unified UI
 
 Single Rust + Slint frontend (software renderer) over the unchanged shared Chocobar C core, verified across **Linux (X11)**, **Windows (Win32 MSVC + MinGW GNU)**, and **macOS (AppKit `NSPanel`, macOS 26.7.3 Aqua)**.
 Lives alongside `native/`, `linux/`, and `macos/` without modifying them. Pre-releases `v1.7.0-slint.1` through `v1.7.0-slint.8` ship side by side while `v1.6.10` remains `releases/latest` until promoted.
@@ -21,16 +21,16 @@ Lives alongside `native/`, `linux/`, and `macos/` without modifying them. Pre-re
 - **Linux release (`7.6M` binary):** `ALL_POC_CHECKS_OK` (`23,260 KB` RSS bar-only), `ALL_BOARDS_VERIFIED` (`31,652 KB` Token, `29,984 KB` Subs), `PARITY_OK` (shortcut chip, custom `star` SVG chip `val 7` warn-red, `U+2605` toggle chip, white bordered tooltip `Run: true`); zero `cairo`, `libGL`, `vulkan`, `wayland`, or `qt` (`libfontconfig.so.1` retained indirectly by Slint `systemfonts`).
 - **Windows GNU cross-compile (`15M` PE32+ GUI exe):** built-in Windows DLLs only (`kernel32`, `user32`, `gdi32`, `advapi32`, `shell32`, `ole32`, `oleaut32`, `msvcrt`, `ntdll`, `pdh`, `winhttp`, `dwrite`, `bcryptprimitives`, `api-ms-win-core-*`); zero `libcurl`, `libgcc`, `libstdc++`, `libwinpthread`, Qt, Cairo, or GPU DLLs. Wine smoke test verified bar, Token Usage (`900x480`), and WinHTTP Subscriptions (`880x239`) with local HKT timestamps.
 
-### GitHub Actions CI (`.github/workflows/slint-ci.yml`, run `51294061202` on `3f2cad1`)
-- **`linux` (`ubuntu-latest`):** green in `2m33s` (`chocobar-slint-linux` artifact `4.27 MB` zipped)
-- **`windows` (`windows-latest`, MSVC `/std:c11`):** green in `3m23s` (`chocobar-slint-windows` artifact `4.15 MB` zipped, `Start-Process` `--version` check passed)
-- **`macos` (`macos-26-intel`, Aqua `26.7.3`):** green in `10m28s` (`chocobar-slint-macos` artifact `4.27 MB` zipped); captured real Aqua screenshots (`macos_dash.png`, `macos_subs.png`) showing no Dock icon, floating translucent bar with live `host_statistics`/`CoreAudio` metrics, Token Usage board, and `libcurl` Subscriptions board.
+### GitHub Actions CI (`.github/workflows/slint-ci.yml`, run `52093447882` on `27ec194` / `v1.7.0-slint.8`)
+- **`linux` (`ubuntu-latest`):** green in `4m10s` (`chocobar-slint-linux` artifact)
+- **`windows` (`windows-latest`, MSVC `/std:c11`):** green in `3m26s` (`chocobar-slint-windows` artifact, `Start-Process` `--version` check passed)
+- **`macos` (`macos-26-intel`, Aqua `26.7.3`):** green in `4m57s` (`chocobar-slint-macos` artifact); captured real Aqua screenshots (`macos_dash.png`, `macos_subs.png`) showing no Dock icon, floating translucent bar with live `host_statistics`/`CoreAudio` metrics, Token Usage board, and `libcurl` Subscriptions board.
 
 ## Remaining follow-up notes
 
 - `macos-26` (ARM64) hit GitHub Actions capacity queue timeouts during testing; CI uses `macos-26-intel` (x86_64 macOS 26 Tahoe) for responsive runs.
 - Real Windows hardware testing (Acrylic behind strip, Windows Terminal multi-monitor DPI tracking, tray click, HKCU Run autostart) and native macOS interactive verification (right-click menu, terminal-following, tooltips) remain unverified outside Wine/CI snapshots.
-- `feat/slint-poc` has not been merged into `main` yet (promote once real Windows hardware testing is complete).
+- Merged into `main` while `v1.6.10` remains `releases/latest` until real Windows hardware testing is complete.
 
 ## Build and test
 

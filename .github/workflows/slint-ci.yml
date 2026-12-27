@@ -4,7 +4,13 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - 'main'
       - 'feat/slint-poc'
+    paths:
+      - 'slint/**'
+      - 'config.example.json'
+      - '.github/workflows/slint-ci.yml'
+  pull_request:
     paths:
       - 'slint/**'
       - 'config.example.json'

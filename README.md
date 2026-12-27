@@ -1,8 +1,15 @@
 # Chocobar
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-D493AA.svg)](LICENSE)
+[![Built with Slint](https://img.shields.io/badge/UI-Rust_%2B_Slint-F0DEE4.svg)](https://slint.rs)
+[![Platforms](https://img.shields.io/badge/platforms-Windows_%7C_Linux_%7C_macOS-E8D8C3.svg)](#install-and-run)
+[![Pre-release](https://img.shields.io/badge/preview-v1.7.0--slint.8-D493AA.svg)](https://github.com/mnsky-tyan/chocobar/releases/tag/v1.7.0-slint.8)
+
 Chocobar is a lightweight floating status bar that sits above your terminal window. It shows live system readouts (GPU, CPU, temperature, memory, volume, battery, clock), tracks local AI coding token usage with a 26-week heatmap dashboard, and watches subscription quotas before you hit a cap.
 
 It stays lean - roughly **30-55 MB of RAM** and **under 1% total CPU** - with zero Electron, zero Node runtime, and zero telemetry. Every visual detail, button, toggle, polled metric, icon, token store, and quota endpoint is configured in one plain JSON/JSONC file (`~/.wizbar/config.json`) that hot-reloads on save.
+
+[Screenshots](#screenshots) · [Icons](#built-in-icons) · [What Is Clickable](#what-is-clickable) · [Install](#install-and-run) · [Customization](#customization) · [Testing](#testing) · [Licenses](#licenses)
 
 ## Screenshots
 
@@ -66,6 +73,12 @@ Everything interactive highlights with a soft pill on hover, switches to a hand 
 | **Right-click anywhere on the bar** (or tray icon) | Opens the frosted context menu (`Token dashboard`, `Subscription dashboard`, `Start on login` / `Start with Windows`, `Edit config`, `Open config folder`, `Check for updates`, `Reload chocobar`, `Quit chocobar`). Closes on outside click or `Esc`. |
 | **Left-click tray icon** (Windows) | Toggles the Token Usage dashboard. |
 
+Example bar with custom pills, icons, label prefixes, and right-side actions (`modules.custom[]` + built-in overrides, `bar.spacing: 18`):
+
+![Chocobar custom buttons and pills](docs/img/custom-buttons.png)
+
+*Left: custom SVG `moon` toggle (`Focus off`) and Unicode `U+2605` button (`Notes`). Right: custom `bolt` button (`Build`), clickable `CPU` prefix, Fahrenheit temperature (`T`), RAM, charging battery, and clock.*
+
 ### Inside Token Usage & Subscriptions
 
 | Control | Action |
@@ -88,7 +101,8 @@ Download binaries from [GitHub Releases](https://github.com/mnsky-tyan/chocobar/
 ### Linux (Unified Slint pre-release)
 
 ```sh
-gh release download <slint-tag> --pattern chocobar-linux-slint
+# Replace v1.7.0-slint.8 with the newest v1.7.0-slint.* tag if newer
+gh release download v1.7.0-slint.8 --pattern chocobar-linux-slint
 sudo apt install libx11-6 libxrender1 libxfixes3 libxcursor1 \
                  libdbus-1-3 libfontconfig1 libcurl4t64
 mkdir -p ~/.local/bin
@@ -156,7 +170,7 @@ Start from [config.example.json](config.example.json) (automatically written on 
 | `backgroundAlpha` | `110` | Strip opacity `0-255` (`0` is honored). |
 | `backdrop` | `"acrylic"` | `"acrylic"` uses `backgroundAlpha`; `"solid"` forces opaque (`255`). |
 | `radius` | `8` | Corner radius `0-26`. |
-| `spacing` | `14` | Horizontal gap between chips (`2-64`, Slint UI). |
+| `spacing` | `14` | Horizontal gap between chips (`2-64`, Slint UI; `bgColor` pills add `6px` per side, so `14+` keeps adjacent pills separated). |
 | `paddingX` | `16` | Left/right inner bar padding (`0-80`, Slint UI). |
 | `borderColor` | `theme.divider` | Optional hairline border color (Slint UI). |
 | `borderOpacity` | `55` | Hairline border opacity `0-100` (Slint UI). |
@@ -169,6 +183,10 @@ Start from [config.example.json](config.example.json) (automatically written on 
 | `tint` | auto | Optional `#RRGGBB` override (defaults to a softened pastel derived from `bar.backgroundTint` and `bar.backgroundAlpha`). |
 | `radius` | `8` | Corner radius `0-20`. |
 | `fontSize` | `9` | Menu text size `7-16`. |
+
+![Chocobar frosted right-click context menu](docs/img/context-menu.png)
+
+*Rendered at the default `menu.alpha: 210` over a mock translucent backdrop; on Linux/KDE, Windows, and macOS the compositor supplies live blur behind the popup.*
 
 ### `theme` - colors and custom SVG icons
 
@@ -185,7 +203,7 @@ Start from [config.example.json](config.example.json) (automatically written on 
 
 ### `modules` - built-ins and custom buttons
 
-Every built-in module (`gpu`, `cpu`, `cputemp`, `ram`, `volume`, `battery`, `clock`, `shortcut`, `pet`) accepts `enabled`. In the Slint UI, built-ins also accept optional `label` (text prefix), `color`, `iconColor`, and `clickCommand` (and `tokens`/`subs` accept `label`, `color`, `iconColor`). `cpu`, `cputemp`, and `ram` accept `warnAt`; `cputemp` accepts `"unit": "C" | "F"`; `clock` accepts `format` (`{MMM}`, `{dd}`, `{Wkk}`, `{HH}`, `{mm}`, `{ss}`).
+Every built-in module (`gpu`, `cpu`, `cputemp`, `ram`, `volume`, `battery`, `clock`, `shortcut`, `pet`) accepts `enabled`. In the Slint UI, built-ins also accept optional `label` (verbatim text prefix - include a trailing space like `"CPU "`), `color`, `iconColor`, and `clickCommand` (and `tokens`/`subs` accept `label`, `color`, `iconColor`). `cpu`, `cputemp`, and `ram` accept `warnAt`; `cputemp` accepts `"unit": "C" | "F"`; `clock` accepts `format` (`{MMM}`, `{dd}`, `{Wkk}`, `{HH}`, `{mm}`, `{ss}`).
 
 **Custom buttons, toggles, and polled chips (`modules.custom[]`, up to 16):**
 
@@ -261,7 +279,7 @@ CI runs `slint-ci.yml` on Linux (`json.tool`, `shellcheck`, `rustfmt`, `clippy`,
 
 ```text
 config.example.json       default README-matched config template (no secrets)
-docs/img/                 README screenshots and generated built-in icons sheet
+docs/img/                 README screenshots, custom buttons, context menu, and built-in icons sheet
 slint/                    unified Rust + Slint UI over the shared C core
   ui/                     bar, menu, dash, subs, tooltip Slint views
   src/                    main, boards, custom, extra_cfg, format, core_ffi, instance
