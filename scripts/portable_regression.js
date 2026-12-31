@@ -803,6 +803,9 @@ function check(name, ok, detail) {
   check('subs: antigravity queries the daily sandbox host before prod',
     /L"daily-cloudcode-pa\.sandbox\.googleapis\.com",\s*\n\s*L"daily-cloudcode-pa\.googleapis\.com",\s*\n\s*L"cloudcode-pa\.googleapis\.com"/.test(ps),
     'Antigravity IDE quota lives on daily-cloudcode-pa.sandbox; querying cloudcode-pa first returned stale 100%/97%');
+  check('subs: subsIsoToMs shifts Jan/Feb back a year (days_from_civil)',
+    /static long long subsIsoToMs[\s\S]{0,900}if \(mo <= 2\) y--;\s*\n\s*long long era =/.test(ps),
+    'without y -= (mo <= 2), every January and February reset timestamp lands 365/366 days in the future');
 }
 
 console.log(failures === 0 ? 'All portable checks passed.' : `FAILURES: ${failures}`);

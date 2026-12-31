@@ -685,6 +685,7 @@ static long long subsIsoToMs(const char *s, int len) {
     int mi = (s[14]-'0')*10 + (s[15]-'0');
     int se = (s[17]-'0')*10 + (s[18]-'0');
     if (mo < 1 || mo > 12 || d < 1 || d > 31) return 0;
+    if (mo <= 2) y--;
     long long era = (y >= 0 ? y : y - 399) / 400;
     long long yoe = y - era * 400;
     long long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
